@@ -1,14 +1,18 @@
-# Claim-organized revision checkpoint
+# Revision status — 14 November 2026
 
-Implemented 24 October 2026 from saved evidence:
+Completed in this local working snapshot:
 
-- Three main research-question sections; earlier warning, timing and cancellation results now appear with the relevant claims. Collection details and study-development narrative remain in the appendices.
-- Numerical problem-first abstract, concrete $300-credit opening, glossary, compressed positioning, merged practitioner discussion, four validity categories and broader-impact statement.
-- Exploratory Mini-specific exact McNemar tests plus scenario/context sign-flip sensitivities and Holm adjustment. All four original formal comparisons remain withheld.
-- Matched completion accounting: broad 16 losses (11 with a block), zero gains and two unresolved outcomes; decomposed 18 losses (nine with a block), six gains and three unresolved outcomes. Co-occurrence is not causal attribution.
-- Ninety-five blinded annotation cases: all 65 unresolved blocks plus 30 stratified classified cases. Rubric, independent blank forms, sampling key and agreement script prepared. No annotations or agreement results exist.
-- Shared-scale gate-minus-ungated figure, replay counts in the flow diagram, corrected captions and overlap explanation, panelled live-outcome table and rounded displayed costs.
-- Anonymous review candidate prepared separately from the private Git repository, with sanitized receipts and explicit original/released hash verification. Clean-container results are recorded with the package.
-- Draft cover letter and action-editor suggestion prepared; nothing submitted or sent.
+- Revised title and problem-first abstract; both opening examples now come from the compact study and link to exact retained actions.
+- Three research questions, with compact intervention evidence central and earlier cohorts retained as separate supporting studies.
+- Separate native reconstruction and replay in a fresh offline container: 147 conversations, 489 actions, 161 blocked proposals and 188 gate receipt identities.
+- Separate clause support for 48 intercepted transitions in 44 conversations, with finite boundary probes and disclosed scope limitations.
+- Corrected interpretation of frozen public-evidence bins; an explicit post hoc original-payment sensitivity changes 99/96 to 146/49 without changing original labels, decisions or full-policy categories.
+- Grayscale, vector Matplotlib figures for measurement flow, event accounting and actor-specific missing-outcome bounds.
+- Eight relevant references added and the ST-WebAgentBench edition aligned, for 63 cited references. Close overlap with LeanGuard, AgentBoundary and procedural evaluation is stated directly.
+- Principal-table and manuscript regeneration, native replay evidence, local PDF compilation and visual inspection are recorded with the snapshot.
 
-Still pending: actual independent annotation; any matched-coverage rescoring or new confirmatory experiment; final author conflict/declaration checks and approved external distribution. Fresh scenarios and matched-coverage baselines are needed for broader claims. Existing collection is unchanged, and no new model calls were made.
+The nine incomplete live records, one incomplete shadow source, 65 unresolved policy judgments and four withheld planned comparisons remain. Existing actor-specific tests remain exploratory. Reviewer responses are not used as validated ground truth. No new model calls or live collection were made.
+
+Remaining before a journal submission: finalize author information and required declarations; prepare and verify an anonymous review copy from the exact approved snapshot; perform a final submission-specific check of claims, references and artifact access. This revision has not been pushed, tagged or submitted.
+
+A fresh, prospectively frozen experiment with new scenarios and matched policy coverage would be needed to support broader effectiveness or architecture-comparison claims. Such work is not implicit in this revision and is not a condition for accurately reporting the narrower measurement findings.

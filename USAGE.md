@@ -22,7 +22,7 @@ This is observed in retail task 70. Run `python3 release/examples.py` and inspec
 
 `run_monitors.py` defines public prefix views. `substantive_evaluation/monitor_protocol.json` documents the three questions and common horizon. `substantive_evaluation/verify_labels.py` cross-checks the six selected predicates. `substantive_evaluation/analyze.py` computes input-matched comparisons and missingness bounds. These are frozen study sources: copy them into a new study instead of editing this study's recorded protocol.
 
-For the present paper, run `sh reproduce.sh` from the extracted package. It verifies the source records and recomputes the released tables without paid calls. Human semantic review would be needed for claims that go beyond the literal, executable predicates; those broader claims are not made here.
+For the present paper, run `./verify.sh` from the extracted package. It verifies the inventory and recomputes the principal tables in a pinned environment without model calls. With Python and the dependencies in `requirements-principal.txt` installed, `sh reproduce.sh` runs the same result checks natively. Neither result path requires Pandoc. The optional `./verify.sh --check-manuscript` also compares regenerated manuscript sources using Pandoc 3.8.3; PDF compilation is separate. Full-policy permission remains unresolved for 65 blocks and is outside the paper's claims.
 
 ## When warnings can block an action
 

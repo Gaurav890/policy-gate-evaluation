@@ -1,4 +1,6 @@
-# Compact-study methods supporting From Warnings to Interventions
+# Historical compact-study methods draft
+
+This earlier draft is retained for history; the current methods are in `manuscript_source.md` and its generated appendices.
 
 **Working methods draft for the amended compact study. All assigned attempts and offline processing are finished.** The final records retain 1,143 completed and nine incomplete live conversations, plus 383 complete shadow sources and one with missing monitor output. Design counts below describe the planned allocation; exact observed results and provenance are in [results_readout.md](results_readout.md). This is the compact-study methods note; the combined manuscript additionally restores the earlier warning and policy-comparison studies. The accompanying [results and discussion draft](results_and_discussion_draft.md) reports unfavorable findings and unresolved outcomes alongside the observed reductions.
 

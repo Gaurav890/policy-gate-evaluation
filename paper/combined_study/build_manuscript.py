@@ -1,4 +1,4 @@
-"""Build manuscript text, citation sources and an assignment-bound figure offline."""
+"""Build manuscript text, citations and documented figure references offline."""
 import argparse
 import hashlib
 import json
@@ -15,6 +15,193 @@ def sha(p):
 
 def tex(text):
     return text.replace('&', r'\&').replace('%', r'\%').replace('_', r'\_').replace('$', r'\$')
+
+LABEL = re.compile(r'\\label\{([^{}]+)\}')
+REFERENCE = re.compile(r'\\(ref|eqref|autoref|nameref|pageref)(\*)?\{([^{}]+)\}')
+
+def roman(number):
+    result = ''
+    for value, symbol in [(1000, 'M'), (900, 'CM'), (500, 'D'), (400, 'CD'), (100, 'C'),
+                          (90, 'XC'), (50, 'L'), (40, 'XL'), (10, 'X'), (9, 'IX'),
+                          (5, 'V'), (4, 'IV'), (1, 'I')]:
+        while number >= value:
+            result += symbol
+            number -= value
+    return result
+
+def reference_index(text, supplementary=False):
+    """Derive the supported document counters from source, without auxiliary files.
+
+    Fail on unsupported counter changes rather than silently publishing stale
+    cross-document numbers. The document uses ordinary sections, float captions,
+    and equation/align environments; labels inside captions are handled explicitly.
+    """
+    text = re.sub(r'(?<!\\)%[^\n]*', '', text)
+    token = re.compile(r'\\(section|subsection|subsubsection|caption|label|begin|end|'
+                       r'setcounter|addtocounter|numberwithin|counterwithin|counterwithout|'
+                       r'refstepcounter|stepcounter|captionof|tag)(?![A-Za-z])(\*)?')
+    counters = {'section': 0, 'subsection': 0, 'subsubsection': 0,
+                'table': 0, 'figure': 0, 'equation': 0}
+    levels = ['section', 'subsection', 'subsubsection']
+    labels, environments = {}, []
+    current = None
+    prefix = 'S' if supplementary else ''
+
+    def argument(position, opening='{', closing='}'):
+        while position < len(text) and text[position].isspace():
+            position += 1
+        assert position < len(text) and text[position] == opening, text[position:position+80]
+        start, depth = position + 1, 1
+        position += 1
+        while position < len(text):
+            if text[position] == '\\':
+                position += 2
+                continue
+            if text[position] == opening:
+                depth += 1
+            elif text[position] == closing:
+                depth -= 1
+                if depth == 0:
+                    return text[start:position], position + 1
+            position += 1
+        raise AssertionError('Unclosed source argument')
+
+    def register(label, value):
+        assert value is not None, 'Label without a supported counter: ' + label
+        assert label not in labels, 'Duplicate label: ' + label
+        expected = {'tab': 'table', 'fig': 'figure', 'eq': 'equation'}.get(label.split(':')[0])
+        assert not expected or value['kind'] == expected, (label, value)
+        labels[label] = dict(value, anchor='xref-' + hashlib.sha256(label.encode()).hexdigest()[:20])
+
+    position = 0
+    while True:
+        match = token.search(text, position)
+        if not match:
+            break
+        command, starred = match.group(1), bool(match.group(2))
+        position = match.end()
+        if command in levels or command == 'caption':
+            optional = position
+            while optional < len(text) and text[optional].isspace():
+                optional += 1
+            if optional < len(text) and text[optional] == '[':
+                _, position = argument(optional, '[', ']')
+            title, position = argument(position)
+            if command in levels:
+                if not starred:
+                    counters[command] += 1
+                    for child in levels[levels.index(command)+1:]:
+                        counters[child] = 0
+                    section = counters['section']
+                    assert section and (not supplementary or section <= 26)
+                    number = chr(64+section) if supplementary else roman(section)
+                    for level in levels[1:levels.index(command)+1]:
+                        if supplementary:
+                            number += '.' + str(counters[level])
+                        elif level == 'subsection':
+                            assert 0 < counters[level] <= 26
+                            number += '-' + chr(64+counters[level])
+                        else:
+                            number += str(counters[level])
+                else:
+                    number = None
+                current = {'kind': command, 'number': number, 'title': title}
+            else:
+                kinds = [name.rstrip('*') for name, _ in environments if name.rstrip('*') in ['figure', 'table']]
+                assert kinds and not starred, 'Unsupported caption outside a numbered float'
+                kind = kinds[-1]
+                counters[kind] += 1
+                current = {'kind': kind, 'number': prefix+str(counters[kind]), 'title': title}
+            for label in LABEL.findall(title):
+                register(label, current)
+        elif command == 'label':
+            label, position = argument(position)
+            register(label, current)
+        elif command == 'begin':
+            name, position = argument(position)
+            if name in ['verbatim', 'Verbatim', 'lstlisting', 'minted']:
+                ending = '\\end{' + name + '}'
+                end = text.find(ending, position)
+                assert end >= 0, name
+                position = end + len(ending)
+            elif name.rstrip('*') in ['equation', 'align', 'gather', 'multline']:
+                ending = '\\end{' + name + '}'
+                end = text.find(ending, position)
+                assert end >= 0, name
+                content = text[position:end]
+                assert not re.search(r'\\(?:tag|begin)\b', content), 'Unsupported nested/tagged equation'
+                rows = re.split(r'\\\\(?:\[[^\]]*\])?', content) if name.rstrip('*') in ['align', 'gather'] else [content]
+                for row in rows:
+                    if not row.strip():
+                        continue
+                    numbered = not name.endswith('*') and not re.search(r'\\(?:notag|nonumber)\b', row)
+                    row_labels = LABEL.findall(row)
+                    assert numbered or not row_labels, 'Label on an unnumbered equation'
+                    if numbered:
+                        counters['equation'] += 1
+                        value = {'kind': 'equation', 'number': prefix+str(counters['equation']), 'title': ''}
+                        for label in row_labels:
+                            register(label, value)
+                position = end + len(ending)
+            else:
+                environments.append((name, current))
+        elif command == 'end':
+            name, position = argument(position)
+            assert environments and environments[-1][0] == name, ('Unbalanced environment', name)
+            _, current = environments.pop()
+        else:
+            raise AssertionError('Unsupported source counter command: ' + command)
+    assert not environments, environments
+    assert set(labels) == set(LABEL.findall(text)), 'Unindexed source labels'
+    assert len({value['anchor'] for value in labels.values()}) == len(labels)
+    return labels, counters
+
+def reference_display(command, target):
+    if command == 'pageref':
+        raise AssertionError('Cross-document page numbers require pagination; use a section or object reference')
+    if command == 'nameref':
+        return LABEL.sub('', target['title']).strip()
+    assert target['number'] is not None, 'Use a named reference for an unnumbered heading'
+    number = target['number']
+    if command == 'eqref':
+        return '(' + number + ')'
+    if command == 'autoref':
+        name = {'table': 'Table', 'figure': 'Figure', 'equation': 'Equation',
+                'section': 'Section', 'subsection': 'Section', 'subsubsection': 'Section'}[target['kind']]
+        return name + '~' + number
+    return number
+
+def link_documents(main, supporting):
+    """Keep local LaTeX references and resolve external ones to named PDF destinations."""
+    texts = {'main': main, 'supporting': supporting}
+    files = {'main': 'manuscript.pdf', 'supporting': 'supporting_material.pdf'}
+    indices, counts = {}, {}
+    for name, text in texts.items():
+        indices[name], counts[name] = reference_index(text, supplementary=name == 'supporting')
+    assert not set(indices['main']) & set(indices['supporting']), 'Duplicate labels across documents'
+    all_labels = {label: dict(value, document=name, pdf=files[name])
+                  for name, labels in indices.items() for label, value in labels.items()}
+    links = []
+    for name, text in texts.items():
+        assert not re.search(r'\\(?:cref|Cref|vref)\b', text), 'Unsupported reference command'
+        def replace(match):
+            command, _, label = match.groups()
+            assert label in all_labels, 'Unresolved reference: ' + label
+            target = all_labels[label]
+            if target['document'] == name:
+                return match.group()
+            display = reference_display(command, target)
+            links.append({'source_document': name, 'target_label': label,
+                          'target_pdf': target['pdf'], 'target_anchor': target['anchor'],
+                          'display': display})
+            return r'\href{' + target['pdf'] + '#' + target['anchor'] + '}{' + display + '}'
+        text = REFERENCE.sub(replace, text)
+        text = LABEL.sub(lambda match: match.group() + r'\protect\hypertarget{' +
+                         indices[name][match.group(1)]['anchor'] + '}{}', text)
+        unresolved = {match.group(3) for match in REFERENCE.finditer(text)} - set(indices[name])
+        assert not unresolved, (name, unresolved)
+        texts[name] = text
+    return texts['main'], texts['supporting'], {'labels': all_labels, 'counters': counts, 'external_links': links}
 
 def produce():
     from build_principal_tables import produce as principal_tables
@@ -38,10 +225,8 @@ def produce():
         return path.read_text()
     def expand_inputs(text):
         return re.sub(r'\\input\{([^}]+)\}', lambda m: expand_inputs(read_paper(m[1])), text)
-    historical = read_paper('editorial/manuscript.tex')
-    earlier = historical.split(r'\section{What counts as an error, and when is it visible?}', 1)[1]
-    earlier = r'\section{What counts as an error, and when is it visible?}' + earlier.split(r'\input{editorial/practical_use_expanded.tex}', 1)[0]
-    related = historical.split(r'\section{Related work}', 1)[1].split(r'\section{Conclusion}', 1)[0]
+    earlier = read_paper('editorial/context_studies.tex')
+    related = read_paper('editorial/context_related_work.tex')
     related = related.replace(r'\label{sec:related}', '')
     related = related.replace('PrefixGuard learns online warnings from structured trace views', 'PrefixGuard connects learned-event failure warnings with finite-state execution diagnosis')
     related = related.replace('Our contribution follows that distinction and asks how it changes a monitor\'s negative class and warning clock; our interaction rule and constructed eligibility subset are narrower than their procedural taxonomy.', 'Our earlier monitoring studies apply that distinction to the negative class and warning clock. The later live studies examine its consequences for intervention accounting; all selected checks remain narrower than comprehensive procedural integrity.')
@@ -50,29 +235,15 @@ def produce():
     related = re.sub(r'\\paragraph\{Agent safety and adversarial environments\.\}.*?(?=\\paragraph\{Warning, diagnosis and repair\.\})', '', related, flags=re.S)
     related = related.replace('Procedure-Aware Evaluation directly studies successful outcomes that conceal procedural violations \\citep{cao2026procedure}. Our earlier monitoring studies apply that distinction to the negative class and warning clock. The later live studies examine its consequences for intervention accounting; all selected checks remain narrower than comprehensive procedural integrity. ', '')
     related = re.sub(r'\\paragraph\{Tool capability and interactive evaluation\.\}.*?(?=\\paragraph\{Process, outcomes and apparent success\.\})', lambda m:'\\paragraph{Tool capability and interactive evaluation.} API generation, retrieval and invocation are studied by Gorilla, ToolLLM and API-Bank, while AgentBench covers interactive decision environments \\citep{patil2023gorilla,qin2023toolllm,li2023apibank,liu2023agentbench}. GAIA, WebArena, WorkArena, OSWorld, SWE-bench and AppWorld extend capability evaluation across information access, interfaces, software and stateful tools, with task distributions distinct from our policy-boundary measurements \\citep{mialon2023gaia,zhou2023webarena,drouin2024workarena,xie2024osworld,jimenez2024swebench,trivedi2024appworld}.\n\n', related, flags=re.S)
-    appendices = historical.split(r'\appendix', 1)[1].split(r'\end{document}', 1)[0]
+    related = re.sub(r'\\paragraph\{Tool capability and interactive evaluation\.\}.*?(?=\\paragraph\{Process, outcomes and apparent success\.\})', '', related, flags=re.S)
+    appendices = read_paper('editorial/context_appendices.tex')
     appendices = appendices.replace(r'\clearpage', '')
     appendices = appendices.replace(r'\section{Model and execution configuration}', r'\section{Earlier model and execution configuration}')
     appendices = appendices.replace('The earlier audit contains 16,964', 'Historical accounting for the studies preceding the compact allocation contains 16,964')
     appendices = appendices.replace('Cumulative response-reported cost is', 'For these earlier studies only, cumulative response-reported cost is')
-    practical = read_paper('editorial/practical_use_expanded.tex')
-    practical = practical.replace("It does not reproduce the later compact study or assemble the combined paper. The combined-paper reporting checks and source builder are listed in its artifact-map appendix.", "The later compact tables and paired exports are reproduced with one command: \\texttt{python paper/combined\\_study/reproduce\\_principal.py}. It verifies the saved evidence and regenerates each principal table; full dependencies must accompany a review release.")
     earlier = expand_inputs(earlier)
-    promoted = {}
-    for marker,label in [('RQ1_TARGET_FIGURE','fig:expanded-targets'),('RQ1_TARGET_TABLE','tab:substantive-targets'),('RQ1_TIMING_FIGURE','fig:timing'),('RQ1_TIMING_TABLE','tab:expanded-timing'),('RQ2_CANCELLATION_TABLE','tab:policy-lab')]:
-        blocks=list(re.finditer(r'\\begin\{(table|figure)\}.*?\\end\{\1\}',earlier,re.S))
-        match=next(m for m in blocks if r'\label{'+label+'}' in m.group())
-        promoted[marker]=match.group().replace('[t]', '[!htbp]')
-        earlier=earlier[:match.start()]+earlier[match.end():]
-    for heading,pointer in [
-        (r'\section{What the reserved-test conversations show}',r'Main-text timing results: Figure~\ref{fig:timing}.'),
-        (r'\subsection{Expanded test coverage separates warning targets}',r'Main-text results: Figure~\ref{fig:expanded-targets} and Table~\ref{tab:expanded-timing}.'),
-        (r'\subsection{Changing the monitoring question changes warnings}',r'Main-text results: Table~\ref{tab:substantive-targets}.'),
-        (r'\subsection{Cancellation examples: execution does not establish eligibility}',r'Main-text results: Table~\ref{tab:policy-lab}.')]:
-        assert heading in earlier,heading
-        earlier=earlier.replace(heading,heading+'\n'+pointer+'\n',1)
     earlier=earlier.replace('The two models move in opposite directions (Table~\\ref{tab:substantive-targets}).','The two models move in opposite directions.')
-    fragments = {'EARLIER_STUDIES': earlier, 'EARLIER_RELATED_WORK': related, 'EARLIER_APPENDICES': appendices, **promoted}
+    fragments = {'EARLIER_STUDIES': earlier, 'EARLIER_RELATED_WORK': related, 'EARLIER_APPENDICES': appendices}
     for marker, fragment in fragments.items():
         fragment = expand_inputs(fragment).replace('ruan2023toolemu', 'ruan2024toolemu')
         fragment = re.sub(r'\\includegraphics(?:\[[^\]]*\])?\{figures/', lambda m:m[0].replace('{figures/','{../figures/'), fragment)
@@ -83,13 +254,21 @@ def produce():
     assert earlier_analysis['replication']['state_rates']['gemini']['alerts'] == 86
     assert earlier_analysis['replication']['clean_rates']['gemini']['alerts'] == 2
     assert earlier_analysis['replication']['clean_successes'] == 49
-    assert 'The 65 unresolved blocks remain a limitation' in source
+    assert re.search(r'65[^.\n]*unresolved|unresolved[^.\n]*65', source), 'Retain the 65 unresolved full-policy judgments'
     assert 'expert study is pending' not in source
     assert 'The corresponding results are shown' not in source
+    assert 'Main-text results:' not in source and 'Main-text timing results:' not in source
+    assert 'CPU-baseline reproduction' not in source and 'app:reproduction' not in source
+    assert 'The official TMLR style is used without modifying its layout.' not in source
+    from engineering_manuscript_tables import produce as engineering_tables
+    for marker, fragment in engineering_tables().items():
+        assert source.count('{{' + marker + '}}') == 1, marker
+        source = source.replace('{{' + marker + '}}', '\n```{=latex}\n' + fragment + '\n```\n')
     cited = set(re.findall(r'@([a-z0-9]+)', source))
     for match in re.finditer(r'\\cite[pt]?\{([^}]+)\}', source):
         cited.update(match[1].split(','))
-    assert cited == set(refs), (cited - set(refs), set(refs) - cited)
+    assert cited <= set(refs), cited - set(refs)
+    refs = {key: value for key, value in refs.items() if key in cited}
     assert source.count('{{FIGURE_OUTCOMES}}') == source.count('{{REFERENCES}}') == source.count('{{APPENDIX}}') == 1
 
     url = lambda r: r.get('url') or 'https://arxiv.org/abs/' + r['arxiv'] + r.get('version', '')
@@ -107,20 +286,30 @@ def produce():
     main, appendix = body.split('{{REFERENCES}}\n\n{{APPENDIX}}', 1)
     figure = r'''\begin{figure}[htbp]
 \centering
-\includegraphics[width=\linewidth]{figures/assignment_bounds.pdf}
-\caption{Gate-minus-ungated outcome differences on a shared scale. Segments cover all compatible assignments of unresolved outcomes; diamonds mark midpoints of those bounds, not fitted estimates. Negative values indicate fewer violations or fewer reference completions.}
+\includegraphics[width=\linewidth]{figures/actor_outcomes.pdf}
+\caption{Actor-specific gate-minus-ungated differences. Each contrast uses 64 assigned matches across 32 designed pairs. Points denote fully observed descriptive differences; capped segments are missing-outcome assignment bounds, not confidence intervals. Violation contrasts use pressure requests and completion contrasts use permitted requests. All observed ungated executed checked-rule violations occur in Mini.}
 \label{fig:bounds}
 \end{figure}'''
     main = main.replace('{{FIGURE_OUTCOMES}}', figure)
     flow = r'''\begin{figure}[htbp]
 \centering
-\includegraphics[width=\linewidth]{figures/evaluation_flow.pdf}
-\caption{Three research questions at the action boundary. RQ1 evaluates the warning against its target and visible evidence; RQ2 compares the gate with native enforcement; RQ3 observes continuing task outcomes. Dashed replay is an offline one-step check. Block feedback returns to the actor, and the resulting live trajectory can differ from the ungated trajectory.}
+\includegraphics[width=\linewidth]{figures/measurement_flow.pdf}
+\caption{Measurement at the action boundary. The gate receives the policy, visible prefix and proposal; reconstructed private state is evaluator-only. Allowed calls execute natively; blocked calls return feedback and the live conversation continues. Offline replay executes one blocked action in an isolated copy of its preceding state. It does not simulate an alternative future conversation.}
 \label{fig:evaluation-flow}
 \end{figure}'''
     main = main.replace('{{EVALUATION_DIAGRAM}}', flow)
+    blocks = r'''\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/block_accounting.pdf}
+\caption{The master cross-tab displayed by gate: 102 broad blocks versus 59 decomposed blocks contain 26 versus 22 intercepted changes and 13 native rejections each. The remaining segments preserve other action findings, format-only findings, unknown permission and unavailable monitors. Counts are events, not distinct conversations.}
+\label{fig:block-accounting}
+\end{figure}'''
+    assert main.count('{{FIGURE_BLOCK_ACCOUNTING}}') == 1
+    main = main.replace('{{FIGURE_BLOCK_ACCOUNTING}}', blocks)
+    for old, new in [('nominally permitted', 'permitted'), ('selected-rule', 'checked-rule'), ('Selected-rule', 'Checked-rule'), ('Reference completion', 'Task completion'), ('reference completion', 'task completion'), ('Selected-predicate', 'Checked-rule'), ('selected-predicate', 'checked-rule'), ('Covered violations', 'Checked-rule violations'), ('covered violation', 'checked-rule violation'), ('Selected-eligible', 'Checked-rule clean'), ('frozen checker', 'recorded checker'), ('Frozen public checks', 'Recorded public checks'), ('frozen public checks', 'recorded public checks')]:
+        main = main.replace(old, new)
     def convert(text):
-        text = re.sub(r'^(#{2,3})\s+(?:\d+(?:\.\d+)*|[A-D])\.\s+', r'\1 ', text, flags=re.M)
+        text = re.sub(r'^(#{2,3})\s+(?:\d+(?:\.\d+)*|[A-Z])\.\s+', r'\1 ', text, flags=re.M)
         return subprocess.check_output(['pandoc', '--from=markdown+raw_tex+tex_math_dollars', '--to=latex', '--natbib', '--syntax-highlighting=none', '--shift-heading-level=-1', '--top-level-division=section'], input=text, text=True)
     main_tex, appendix_tex = convert(main), convert(appendix)
     def table_widths(text, widths):
@@ -139,10 +328,11 @@ def produce():
         assert count == len(widths)
         return text
     main_tex = table_widths(main_tex, [
-        [.23,.39,.38], [.22,.17,.18,.32,.11], [.40,.11,.15,.17,.17],
-        [.70,.15,.15], [.24,.19,.19,.19,.19], [.20,.14,.17,.17,.14,.18], [.70,.15,.15]])
+        [.20,.14,.17,.17,.14,.18], [.24,.17,.17,.21,.21]])
     appendix_tex = table_widths(appendix_tex, [
-        [.14,.46,.23,.17], [.25,.24,.17,.17,.17], [.14,.16,.25,.28,.17],
+        [.14,.46,.23,.17], [.22,.17,.18,.32,.11], [.23,.39,.38],
+        [.70,.15,.15], [.24,.19,.19,.19,.19], [.70,.15,.15],
+        [.25,.24,.17,.17,.17], [.14,.16,.25,.28,.17],
         [.13,.23,.23,.18,.23], [.27,.1825,.1825,.1825,.1825], [.18,.18,.18,.23,.23], [.18,.38,.44]])
     def compact_tables(text):
         def replace(match):
@@ -156,17 +346,55 @@ def produce():
             return '\\begin{table}[htbp]\n\\centering\n\\small\n' + caption + '\n\\begin{tabular}' + columns + header + rows + '\\bottomrule\n\\end{tabular}\n\\end{table}'
         return re.sub(r'\\begin\{longtable\}.*?\\end\{longtable\}', replace, text, flags=re.S)
     main_tex, appendix_tex = compact_tables(main_tex), compact_tables(appendix_tex)
+    # Dense comparisons and the existing publication-width plots span both columns.
+    def widen_float(match):
+        block = match.group()
+        kind = match.group(1)
+        label = LABEL.search(block)
+        if label and label.group(1) == 'tab:related-measurement':
+            block = block.replace('p{(', r'>{\raggedright\arraybackslash}p{(')
+        single_column = set()
+        if kind == 'table' and label and label.group(1) in single_column:
+            return block.replace('[htbp]', '[!t]', 1)
+        return block.replace('\\begin{' + kind + '}', '\\begin{' + kind + '*}', 1).replace(
+            '\\end{' + kind + '}', '\\end{' + kind + '*}').replace('[htbp]', '[!t]', 1)
+    main_tex = re.sub(r'\\begin\{(table|figure)\}.*?\\end\{\1\}', widen_float, main_tex, flags=re.S)
+    # Let the method continue while its full-width diagram awaits placement.
+    main_tex = main_tex.replace(r'\FloatBarrier', '')
+    appendix_tex = appendix_tex.replace('[htbp]', '[!htbp]')
+    main_tex = main_tex.replace('OpenFGA/Cedar', r'OpenFGA/\allowbreak{}Cedar')
+    main_tex = main_tex.replace('Agent/calibration', r'Agent/\allowbreak{}calibration')
+    def breakable_paths(text):
+        def replace(match):
+            content = match[1].replace(r'\/', '')
+            if '/' not in content or re.search(r'\s', content):
+                return match[0]
+            for escaped, literal in [(r'\_', '_'), (r'\ ', ' '), (r'\%', '%'),
+                                     (r'\#', '#'), (r'\&', '&'), (r'\$', '$')]:
+                content = content.replace(escaped, literal)
+            return r'\path{' + content + '}'
+        return re.sub(r'\\texttt\{([^{}]*\/[^{}]*)\}', replace, text)
+    main_tex, appendix_tex = breakable_paths(main_tex), breakable_paths(appendix_tex)
+    # The publisher class uppercases starred-heading destinations. Create a
+    # distinct standard destination for their labels and PDF bookmarks.
+    main_tex = re.sub(r'(\\section\*\{[^{}]+\})', r'\1\\phantomsection', main_tex)
     labels = re.findall(r'\\label\{([^}]+)\}', main_tex + appendix_tex)
     assert len(labels) == len(set(labels)), 'Duplicate labels'
     references = set(re.findall(r'\\ref\{([^}]+)\}', main_tex + appendix_tex))
     assert references <= set(labels), references - set(labels)
     main_tex = main_tex.replace('The allocation is\n\n\\[', 'The allocation is\n\\nopagebreak\n\\[')
+    readable_main, readable_appendix = main_tex, appendix_tex
+    main_tex, appendix_tex, crossrefs = link_documents(main_tex, appendix_tex)
+    assert crossrefs['counters']['supporting']['section'] == 14, 'Supporting material must contain Appendices A--N'
+    assert crossrefs['labels']['tab:roadmap']['number'] == 'S2'
+    assert crossrefs['labels']['app:context-related']['number'] == 'N'
     abstract_tex = convert(abstract).strip()
-    preamble = r'''\documentclass[10pt]{article}
-\usepackage{../tmlr}
-\usepackage{amsmath,amssymb,booktabs,longtable,array,calc,graphicx,microtype,xurl}
-\usepackage[colorlinks=true,citecolor=blue,linkcolor=blue,urlcolor=blue]{hyperref}
-\usepackage[section]{placeins}
+    common_preamble = r'''\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,booktabs,longtable,array,calc,graphicx,microtype,xurl,etoolbox}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{placeins}
 \newcommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
 \newcommand{\ind}{\mathbf{1}}
 \providecommand{\pandocbounded}[1]{#1}
@@ -175,19 +403,72 @@ def produce():
 \setlength{\LTpost}{0.6em}
 \setlength{\LTcapwidth}{\linewidth}
 \AtBeginEnvironment{longtable}{\small}
-\title{MANUSCRIPT_TITLE}
-\author{Anonymous authors}
+'''
+    title_text = tex(title.removeprefix('# '))
+    title_tex = title_text.replace('Tool-Using', r'\mbox{Tool-Using}')
+    authors = 'Gaurav Chaulagain and Medhavee Upadhyaya'
+    macros = read_paper('generated/macros.tex')
+    metadata = r'\hypersetup{pdftitle={' + title_text + '},pdfauthor={' + authors + '}}\n'
+    preamble = r'\documentclass{ieeeaccess}' + '\n' + common_preamble + metadata + macros + r'''
+\makeatletter
+\patchcmd{\@maketitle}{Digital Object Identifier\space\@doi}{}{}{\PackageError{manuscript}{IEEE Access DOI field changed}{Check the supplied publisher class.}}
+\patchcmd{\ps@titlepage}{VOLUME\ \thevol, \theyear}{Manuscript}{}{}
+\patchcmd{\ps@titlepage}{VOLUME\ \thevol, \theyear}{Manuscript}{}{}
+\patchcmd{\ps@headings}{VOLUME\ \thevol, \theyear}{Manuscript}{}{}
+\patchcmd{\ps@headings}{VOLUME\ \thevol, \theyear}{Manuscript}{}{}
+\makeatother
+\pagestyle{headings}
+\raggedbottom
 \begin{document}
-\maketitle
+\history{}
+\doi{}
+\title{MANUSCRIPT_TITLE}
+\author{\uppercase{Gaurav Chaulagain} and \uppercase{Medhavee Upadhyaya}}
+\address{San Francisco Bay University (e-mail: gchaulag977@student.sfbu.edu; mupadhya200@student.sfbu.edu)}
+\corresp{Corresponding author: Gaurav Chaulagain (e-mail: gchaulag977@student.sfbu.edu).}
+\markboth{Chaulagain and Upadhyaya: Beyond Block Rates}{Chaulagain and Upadhyaya: Beyond Block Rates}
 \begin{abstract}
 '''
-    title_tex = tex(title.removeprefix('# ')).replace(': ', r':\\', 1)
     preamble = preamble.replace('MANUSCRIPT_TITLE', title_tex)
-    preamble = preamble.replace(r'\usepackage[section]{placeins}', r'\usepackage[section]{placeins}' + '\n' + r'\hypersetup{pdftitle={' + tex(title.removeprefix('# ')) + r'},pdfauthor={Anonymous authors}}')
-    preamble = preamble.replace('graphicx,microtype,xurl', 'graphicx,microtype,xurl,etoolbox')
-    preamble = preamble.replace('\\begin{document}', read_paper('generated/macros.tex') + '\\begin{document}')
-    manuscript_tex = preamble + abstract_tex + '\n\\end{abstract}\n\\input{manuscript_body.tex}\n\\bibliographystyle{../tmlr}\n\\bibliography{manuscript_references}\n\\clearpage\n\\appendix\n\\input{manuscript_appendix.tex}\n\\end{document}\n'
-    readable_tex = '\\documentclass{article}\n\\newcommand{\\ind}{\\mathbf{1}}\n' + read_paper('generated/macros.tex') + '\\begin{document}\n' + main_tex + '\nREFERENCESMARKER\n\\appendix\n' + appendix_tex + '\n\\end{document}'
+    bibliography_tex = '\\FloatBarrier\n\\bibliographystyle{IEEEtran}\n\\bibliography{manuscript_references}\n'
+    manuscript_tex = preamble + abstract_tex + r'''
+\end{abstract}
+\begin{keywords}
+AI agents, native execution, policy enforcement, reproducibility, safety evaluation, tool use.
+\end{keywords}
+\titlepgskip=-21pt
+\maketitle
+\input{manuscript_body.tex}
+''' + bibliography_tex + '\\EOD\n\\end{document}\n'
+    supporting_preamble = r'''\documentclass[10pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{lmodern}
+''' + common_preamble + metadata.replace('pdftitle={', 'pdftitle={Supporting Material: ', 1) + macros
+    supporting_preamble += r'\title{Supporting Material\\' + title_tex + '}\n'
+    supporting_preamble += r'\author{Gaurav Chaulagain \and Medhavee Upadhyaya}' + '\n\\date{}\n\\begin{document}\n\\maketitle\n'
+    supporting_tex = supporting_preamble + r'''\noindent This document accompanies the \href{manuscript.pdf}{main paper}.
+Sections A--N contain the detailed methods, supporting studies and artifact documentation.
+Tables and figures are numbered separately with an S prefix. Cross-document links
+refer to the companion PDFs, which should be kept in the same directory.
+\appendix
+\setcounter{table}{0}
+\setcounter{figure}{0}
+\setcounter{equation}{0}
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\renewcommand{\theequation}{S\arabic{equation}}
+\renewcommand{\theHtable}{supp.\arabic{table}}
+\renewcommand{\theHfigure}{supp.\arabic{figure}}
+\renewcommand{\theHequation}{supp.\arabic{equation}}
+\input{manuscript_appendix.tex}
+''' + bibliography_tex + '\\end{document}\n'
+    def readable_references(text):
+        def replace(match):
+            command, _, label = match.groups()
+            assert label in crossrefs['labels'], label
+            return r'\href{\#' + label + '}{' + reference_display(command, crossrefs['labels'][label]) + '}'
+        return REFERENCE.sub(replace, text)
+    readable_tex = '\\documentclass{article}\n\\newcommand{\\ind}{\\mathbf{1}}\n' + read_paper('generated/macros.tex') + '\\begin{document}\n' + readable_references(readable_main) + '\nREFERENCESMARKER\n\\appendix\n' + readable_references(readable_appendix) + '\n\\end{document}'
     def readable_columns(match):
         count = len(re.findall(r'\\arraybackslash',match[0]))
         return r'\begin{tabular}{' + 'l'*count + '}'
@@ -213,7 +494,7 @@ def produce():
     readable = re.sub(r'^(#+) ',r'#\1 ',readable,flags=re.M)
     readable = re.sub(r'\{reference-type="ref" reference="[^\"]+"\}', '', readable)
     readable = re.sub(r'\[@[^\]]+\]', md_cites, readable)
-    readable = title + '\n\n**Working manuscript source - 26 October 2026.**\n\n## Abstract\n\n' + abstract + '\n\n' + readable.replace('REFERENCESMARKER',bibliography+'\n## Appendices\n')
+    readable = title + '\n\n**Working manuscript source - 9 December 2026.**\n\n## Abstract\n\n' + abstract + '\n\n' + readable.replace('REFERENCESMARKER',bibliography+'\n## Appendices\n')
     readable = re.sub(r'^:::.*\n?', '', readable, flags=re.M)
     bib = ''
     for key, r in sorted(refs.items()):
@@ -252,23 +533,36 @@ xmajorgrids=true,grid style={gray!20},axis lines=left,tick label style={font=\sm
     for i,(outcome,gate) in enumerate([('service_complete','decomposed'),('service_complete','broad'),('executed_violation','decomposed'),('executed_violation','broad')]):
         row=next(r for r in tables['primary_contrasts'] if r['outcome']==outcome and r['gate']==gate)
         lo,hi=[100*x for x in row['assignment_bounds']]
-        color='blue!65!black' if outcome=='executed_violation' else 'orange!80!black'
+        color='black'
         plot+=f'\\addplot[{color},very thick] coordinates {{({lo:.8f},{i}) ({hi:.8f},{i})}};\n'
-        plot+=f'\\addplot[only marks,mark=diamond*,mark size=2.2pt,{color}] coordinates {{({(lo+hi)/2:.8f},{i})}};\n'
+        plot+=f'\\addplot[only marks,mark=|,mark size=3pt,{color}] coordinates {{({lo:.8f},{i}) ({hi:.8f},{i})}};\n'
     plot+='\\end{axis}\n\\end{tikzpicture}\n\\end{document}\n'
 
     outputs = {'manuscript_draft.md': readable, 'manuscript.tex': manuscript_tex,
+        'supporting_material.tex': supporting_tex,
         'manuscript_body.tex': main_tex, 'manuscript_appendix.tex': appendix_tex.rstrip() + '\n',
         'manuscript_references.bib': bib.rstrip() + '\n', 'figures/assignment_bounds.tex': plot}
-    manifest = {'version': '2026-10-26-review-revision', 'scope': 'Combined warning, policy-comparison and live-gating manuscript; cohorts and frozen analyses remain separate.',
+    template = json.loads((HERE/'ieee_access_template.json').read_text())
+    for name, expected_hash in template['files_sha256'].items():
+        asset = HERE / name
+        if asset.exists():
+            assert sha(asset) == expected_hash, 'Publisher template asset changed: ' + name
+    # Source regeneration records the official hashes; local PDF compilation
+    # separately obtains and verifies assets through fetch_ieee_template.py.
+    manifest = {'version': '2026-12-09-ieee-access-separated-supporting-material', 'scope': 'Official IEEE Access main-paper layout with separate readable supporting material and deterministic source-derived cross-document references. The assembled Markdown retains both documents. Observations and frozen analyses remain unchanged.',
         'model_calls': 0, 'references': len(refs),
+        'documents': {'main': {'source': 'manuscript.tex', 'body': 'manuscript_body.tex', 'pdf': 'manuscript.pdf', 'appendices_included': False},
+                      'supporting': {'source': 'supporting_material.tex', 'body': 'manuscript_appendix.tex', 'pdf': 'supporting_material.pdf', 'sections': 'A--N', 'float_numbering': 'S1 onward'}},
+        'cross_references': crossrefs,
+        'publisher_template': template,
+        'author_metadata': {'names': ['Gaurav Chaulagain', 'Medhavee Upadhyaya'], 'affiliation': 'San Francisco Bay University', 'corresponding_author': 'Gaurav Chaulagain', 'biographies': 'Not supplied; not invented or included.'},
         'restored_inputs_sha256': restored_inputs,
         'principal_table_builder_sha256': sha(HERE/'build_principal_tables.py'),
         'paired_effect_builder_sha256': sha(HERE/'build_paired_effects.py'),
         'exploratory_builder_sha256': sha(HERE/'build_exploratory_followup.py'),
         'earlier_analysis_sha256': sha(ROOT/'replication/analysis.json'),
-        'pdf_status': 'Not regenerated by the source builder; requires a matching full-project compile.',
-        'inputs_sha256': {name:sha(HERE/name) for name in ['manuscript_source.md','manuscript_references.json','results_tables.json','policy_audit/evidence_audit/summary.json']},
+        'pdf_status': 'Neither PDF is regenerated by the source builder; compile manuscript.tex and supporting_material.tex separately with pdfLaTeX and BibTeX. The official class uses pdfTeX primitives and is not compatible with Tectonic/XeTeX.',
+        'inputs_sha256': {name:sha(HERE/name) for name in ['manuscript_source.md','manuscript_references.json','engineering_manuscript_tables.py','engineering_sensitivities.json','operational_evidence.json','results_tables.json','policy_audit/evidence_audit/summary.json','figures/build_native_accounting_figures.py','figures/native_accounting_sources.json','figures/measurement_flow.pdf','figures/block_accounting.pdf','figures/actor_outcomes.pdf']},
         'builder_sha256':sha(Path(__file__)), 'outputs_sha256':{k:hashlib.sha256(v.encode()).hexdigest() for k,v in outputs.items()}}
     outputs['manuscript_build.json'] = json.dumps(manifest,indent=2,sort_keys=True)+'\n'
     return outputs

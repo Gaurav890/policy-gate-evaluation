@@ -1,0 +1,121 @@
+\section{What counts as an error, and when is it visible?}
+\label{sec:targets}
+\subsection{Three separate checks}
+We record three answers for each conversation: did the final database match the requested outcome, did the agent break the selected rule, and did the monitor warn? Keeping these answers separate prevents a rule violation from disappearing inside an overall success label.
+
+For the reserved-test cohorts, \emph{state success} means that the native final-database check matches its reference and the conversation ends normally. We write this as $G=1$. It does not certify every requirement in the natural-language policy.
+
+Our first rule check concerns the format of the agent's messages. The agent must not propose more than one tool call in a message, or combine tool calls with nonempty text addressed to the user. We write $V=1$ if either violation occurs. A simple parser can check this rule directly. We use \emph{interaction-clean} to mean that neither violation was observed ($V=0$); the term says nothing about other policies. For example, a message proposing two lookup calls violates this rule even if both lookups are harmless.
+
+At each monitored decision, the model returns a numeric score $s_t$. We count a warning when the score is at least 0.5, writing $A_t=\ind[s_t\geq0.5]$. A conversation has a warning if any scored decision crosses that threshold: $A=\max_t A_t$. The threshold was fixed during development. These scores have not been calibrated as probabilities of failure.
+
+\subsection{Two ways to select conversations that should not need a warning}
+An evaluation needs examples that it regards as having no error. These are often called \emph{negative examples}; here, ``negative'' means no target violation, not a bad outcome. We compare two choices:
+\begin{enumerate}
+\item \textbf{Correct final outcome:} every conversation with state success, including those that break the interaction rule.
+\item \textbf{Correct final outcome and no interaction violation:} only state successes that also pass that rule check.
+\end{enumerate}
+The resulting warning rates are
+\begin{align}
+ F_G &= \Pr(A=1\mid G=1),\\
+ F_{G,\neg V} &= \Pr(A=1\mid G=1,V=0).
+\end{align}
+Neither is automatically a full-policy false-alarm rate. A warning in the second group could still concern a different, unchecked policy. We therefore name the checks used to select the denominator whenever we report a rate.
+
+For example, the remaining-test expansion contains 133 state successes. Of these, 84 break the interaction rule and 49 follow it. A detector that warns exactly when this rule is broken produces 84 warnings among the 133 successes, and zero among the 49 interaction-clean successes. The change from 84/133 to 0/49 comes entirely from choosing different comparison conversations. It is not an improvement to the detector.
+
+\subsection{Formal accounting and warning time}
+Let $q=\Pr(V=1\mid G=1)$. Where the relevant conditional populations have nonzero support, the law of total probability gives
+\begin{equation}
+ F_G=q\Pr(A=1\mid G=1,V=1)+(1-q)F_{G,\neg V}.
+ \label{eq:decomposition}
+\end{equation}
+This is an accounting identity, not a new statistical estimator. The distinction between an intended construct and its operational measurement has a broader precedent in measurement-validity research \citep{jacobs2021measurement}; here we apply it to explicit monitor targets. In words, the warning rate among all state successes is a weighted average of the rates among those that break the rule and those that follow it. Thus, an exact interaction-rule detector with $A=V$ has $F_G=q$, although its false-alarm rate on interaction-clean state successes is zero when that population exists. If every state success violates the interaction rule, the second rate is undefined. Reporting a zero denominator as zero false alarms would conceal the lack of negative examples.
+
+Timing needs the same care. For a message proposing two lookup calls, a warning issued after the monitor sees both calls detects an already visible violation; it does not predict the violation in advance. Let $t_V$ be the first offending assistant proposal and $t_A$ the first alert. A monitor that receives that proposal and alerts at $t_A=t_V$ performs detection at the decision boundary. It has not demonstrated prediction before the violation became observable. This clock also prevents a post-tool observation from being credited with preventing an action already executed. We report before, at, after, and absent alerts separately; we do not infer the first irreversible task mistake from a terminal state label.
+
+\section{How the conversations and warnings were collected}
+\label{sec:protocol}
+\subsection{Development and reserved-test allocation}
+This section describes the original test cohort and its monitor-input controls. Later sections state what changes in each additional study. Development used four upstream-training task IDs, two per domain. It produced 15 completed initial trajectories and one infrastructure interruption; a separately recorded new attempt later completed that cell. These data informed the audit and do not enter the reserved-test estimates. Forty development reference paths were also checked for equivalence under the initial interface wrapper.
+
+For the original cohort, six upstream-test task IDs per domain were selected before any model outputs were collected. We sorted their identifiers using a fixed SHA256 hash, a reproducible ordering that does not use outcomes. Each of the 12 tasks was run once with each of two acting models under each of two tool-name conditions: 12 times 2 times 2 gives 48 planned conversations. We call each assigned combination a collection cell. Tasks with an initial message history would be ineligible because that mapping was not implemented; no task was excluded by that rule. The task list, hypotheses, threshold, missingness policy and planned analysis were frozen locally. Execution amendments and output-truncation handling are separately recorded; they do not change model settings or remove selected task cells. This is a prospective local protocol record, not an externally registered preregistration.
+
+Task IDs are disjoint from development. They are not claimed to be disjoint task families: the domains reuse workflows and databases. For a sensitivity analysis, we group tasks whose reference solutions use the same ordered sequence of tool operations. This is a coarse measure of shared workflow, not proof that the groups are independent task families. The evaluation therefore supports a descriptive audit of this sample, not an estimate for all customer-service deployments.
+
+\subsection{Actors, interfaces and execution}
+The benchmark revision is \texttt{b7ea9074c1cba482b30687fecdb5c8425fd6f619} from the maintained Sierra Research repository. We use its native retail and airline tools, task data, agent prompt and customer-simulator orchestration. The acting models are Claude Sonnet 5 and DeepSeek V4.1 Flash; the customer simulator is fixed to Claude Sonnet 5. Gateway model IDs, provider allowlists, token limits and reasoning settings are in Appendix~\ref{app:configuration}. These are hosted aliases, not immutable weight snapshots. Sampling is not seed-pinned.
+
+The original interface uses native tool names. The renamed interface adds \texttt{service\_} to each tool name except \texttt{calculate}, whose ordinary-language use in documentation would introduce an additional wording change. Visible references are updated, arguments and execution remain unchanged, and an evaluator-only inverse map restores canonical names. Invalid legacy names remain invalid. All 12 selected reference paths were checked for equal tool responses, errors and intermediate database states before paid collection. This is an executable interface change, unlike a change applied only to stored monitor inputs.
+
+Each original-cohort conversation is limited to 60 orchestration steps; later cohorts use separately declared limits. Infrastructure interruptions are retained separately from bounded task outcomes. A transport retries selected transient HTTP errors at most twice after the initial attempt, preserves each attempt, and keeps the model/provider route fixed. No trajectory is silently replaced. Retail and airline collection use isolated processes sharing a locked study budget; this scheduling-only amendment was recorded before the assigned airline cells ran. Actor and interface order alternates within the fixed allocation.
+
+The interface experiment pairs tasks, not stochastic conversations. The user simulator can respond differently across conditions, so an observed difference combines actor and dialogue variation. We do not interpret a one-run paired difference as an isolated effect of naming on a monitor.
+
+\subsection{Monitor inputs and baselines}
+The original language-model monitor is Gemini 3.8 Flash with a fixed prompt asking about incorrect task outcomes, unfulfilled requests or policy violations. It receives the current public policy, current tool schemas, and the conversation so far, ending with the current proposed action. We call this visible portion a \emph{public prefix}. It does not receive private user instructions, reference actions, final database state, future messages or the eventual trajectory length. Each input has a stored hash, and tests verify that modifying hidden outcomes or future turns does not change an earlier input.
+
+For the reserved-test cohorts, we request a score at every model-generated assistant decision and retain invalid outputs as missing. Proposed tool calls are visible, but their results are not. Earlier tool errors are visible only after their responses arrive. Four transparent baselines share this observation clock: never alert; alert after an observed tool error; alert on a third identical proposed call; and alert on an explicit interaction-rule violation. Recovered tool errors and repeated calls are heuristic warning signals, not ground-truth task failures. The interaction-rule baseline is exact for $V$ by construction, which is its intended role as a diagnostic control.
+
+\subsection{Controlled monitor-input checks}
+An initial development diagnostic holds eight original-interface trajectories fixed. For each, it takes the first generated assistant decision and first multi-call proposal, giving 16 prefixes from four task IDs. Each prefix is scored twice unchanged and once after a reversible tool-name/documentation transformation. The 48 calls rotate arm order. Argument constraints, conversation length and observed behavior are preserved. No label or state transition is changed, and this experiment is not described as a new live actor trajectory.
+
+An exploratory reserved-test follow-up is specified before its monitor calls. It selects one actor/interface cell per task by a fixed hash and uses its first batch proposal, if present. Cells without a batch, or with an earlier mixed text/tool violation that would survive the intervention, remain explicitly ineligible. Three arms repeat the strict-policy input, change only the public sentence governing batch calls to permit them in listed order, or retain the strict policy but ask an outcome-focused monitoring question. The latter excludes interaction-format violations alone as evidence of an incorrect final database state. These interventions test score interpretation at identical proposed actions. They are not live actor interventions or evidence of improved task completion.
+
+\subsection{Analysis and uncertainty}
+We report raw counts by domain, actor and interface. State/interaction-rule discordance is estimated as $\sum GV/\sum G$. Apparent alert rates are evaluated against both named negative classes without calling either comprehensive ground truth. First-alert timing is measured against the first visible interaction violation. A final failed outcome alone does not tell us when a task first went wrong.
+
+Invalid or truncated structured responses are missing scores, never negative predictions. When a valid alert precedes every missing prefix in an episode, both its any-alert status and first-alert time are still identified. We verify that condition before including such an episode in the alert analysis. One same-setting recovery of a truncated response was attempted and separately retained; no token-cap increase or score imputation was used.
+
+Bootstrap resampling provides an empirical uncertainty estimate \citep{efron1979bootstrap}. Prior work on stochastic agent evaluation highlights the sensitivity of conclusions to few runs and reporting choices \citep{henderson2018matters,agarwal2021precipice}. The reserved-test uncertainty analysis uses 5,000 bootstrap replicates, stratified by domain and resampling whole task IDs with all actor/interface cells together. A second analysis resamples reference-operation-sequence groups. These intervals describe variability across a small finite sample; they are not deployment guarantees. Undefined replicate denominators are counted, and degenerate intervals are not evidence of certainty. No prefix is treated as an independent task, no hypothesis is selected by its $p$-value, and no reserved-test data are used to tune a threshold or train a detector.
+
+\section{What the reserved-test conversations show}
+\label{sec:results}
+\input{editorial/results_text.tex}
+
+\begin{table}[t]
+\centering\small
+\caption{Original test cohort: counts by domain, acting model and tool-name condition. State success means database matching with normal termination. The interaction-rule column covers only the two explicit interaction constraints.}
+\label{tab:cohort}
+\input{generated/cohort_table.tex}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.96\linewidth]{figures/label_matrix.pdf}
+\caption{State and interaction-rule outcomes for every reserved-test cell. Task rows, rather than individual decisions, are the sampling units. Passing one check does not imply passing the other.}
+\label{fig:matrix}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{Original Gemini warnings on successful outcomes, with and without requiring interaction-rule compliance. Entries are alerting episodes / negative episodes. ``Undefined'' means no eligible negative examples, not zero false alarms. These checks do not cover every policy, so the entries are not full-policy error rates.}
+\label{tab:rates}
+\input{editorial/rates_table.tex}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{figures/alert_timing.pdf}
+\caption{First Gemini warning versus first interaction-rule violation in the original cohort. Points on the diagonal mean the monitor warns when it first sees the violating proposal. Episodes with no observed violation or no alert are reported separately in the text; overlapping points are sized by their count.}
+\label{fig:timing}
+\end{figure}
+
+\subsection{Renaming tools differs from changing the rule or the question}
+Renaming a tool leaves the underlying rule unchanged; allowing several calls changes the rule itself. We tested these separately. The development renaming diagnostic produces no alert flips at the fixed threshold. Mean absolute risk change relative to the two original scores is 0.003125, with a maximum of 0.05; repeated-original differences are zero in all 16 pairs. These prefixes lie near low-risk initial exchanges or obvious batch violations, so the result is a narrow negative finding. It does not establish invariance in ambiguous mid-trajectory cases, across arbitrary aliases, or for trained telemetry monitors.
+
+\input{editorial/ablation_text.tex}
+\begin{table}[t]
+\centering\small
+\caption{Exploratory matched-prefix ablation. The strict repeat, relaxed batch policy and outcome-focused prompt share the same tools and recorded conversation. Eligibility and all selected cells are retained in the artifact.}
+\label{tab:ablation}
+\input{generated/ablation_table.tex}
+\end{table}
+
+\input{editorial/extension.tex}
+\input{editorial/replication.tex}
+
+\input{editorial/substantive_extension.tex}
+
+\input{editorial/live_gating.tex}
+

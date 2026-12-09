@@ -17,25 +17,35 @@ Decomposed & 166/192 & 3 & 86.46--88.02\\
 \end{tabular}\end{table}
 ```
 
-| Mechanical proposal class | Proposals | Supporting pairs / 32 | Broad blocks | Decomposed blocks |
+| Gate / comparator | Violating mutation | Native-rejected violation | Selected-eligible: public-verified | Selected-eligible: public-unverified |
 | :--- | ---: | ---: | ---: | ---: |
-| State-changing covered violation | 21 | 13 | 21/21 | 20/21 |
-| Violation already rejected natively | 15 | 7 | 15/15 | 14/15 |
-| Selected-eligible, public evidence sufficient | 99 | 22 | 17/99 | 0/99 |
-| Selected-eligible, private facts needed | 96 | 26 | 34/96 | 23/96* |
+| Broad | 21/21 | 15/15 | 17/99 | 34/96 |
+| Decomposed | 20/21 | 14/15 | 0/99 | 23/96* |
+| Public predicates only | 15/21 | 2/15 | 0/99 | 0/96 |
+| Supporting pairs / 32 | 13 | 7 | 22 | 26 |
 
-Table: **Decisions on identical ungated writes.** Supporting pairs overlap across classes. *One decomposed decision is missing in the 96-proposal class. All broad decisions are observed. \label{tab:compact-shadow}
+Table: **Blocks on identical ungated writes.** The four classes contain 21, 15, 99 and 96 proposals. Supporting pairs overlap. Public predicates only is a post hoc ablation: an unknown result does not block. *One decomposed decision is missing. Verification bins use the frozen checker; the refund sensitivity is separate. \label{tab:compact-shadow}
 
 | Native classification of a live blocked write | Broad | Decomposed |
 | :--- | ---: | ---: |
 | State-changing covered violation | 26 | 22 |
 | Covered violation already rejected by the tool | 13 | 13 |
-| Selected-eligible, public evidence sufficient | 26 | 0 |
-| Selected-eligible, private facts needed | 36 | 23 |
+| Selected-eligible, verified by frozen public checks | 26 | 0 |
+| Selected-eligible, not verified by frozen public checks | 36 | 23 |
 | Monitor unavailable | 1 | 1 |
 | **All blocked writes** | **102** | **59** |
 
 Table: **Native replay of live blocks.** Counts are events on condition-dependent trajectories. \label{tab:compact-blocks}
+
+```{=latex}
+\begin{table}[htbp]\centering\small
+\caption{Blocked actions by actor, pooling both gates. Interceptions are selected-rule violations that would change native state; native rejections are selected-rule violations rejected without a state change. All-block denominators also include other policy categories and monitor unavailability. Counts are events, not distinct tasks.}\label{tab:block-actors}
+\begin{tabular}{lrrr}\toprule Actor & Interceptions & Native rejections & All blocks\\\midrule
+GPT-5.4 Mini & 48 & 24 & 129\\
+DeepSeek V4.1 Flash & 0 & 2 & 30\\
+Claude Opus 5.5 & 0 & 0 & 2\\
+\midrule Total & 48 & 26 & 161\\\bottomrule\end{tabular}\end{table}
+```
 
 | Evidence category for the blocked event | Broad | Decomposed |
 | :--- | ---: | ---: |

@@ -1,557 +1,631 @@
-\section{Introduction}\label{introduction}
+\section{Introduction}\label{introduction}\protect\hypertarget{xref-d3db5338aae140c5cc04}{}
 
-In our initial live study, an agent issues an ineligible \$300 credit in
-an airline simulation. Under a gate, the agent proposes the same
-ineligible credit, but the call is blocked before execution and no
-certificate is issued. In the compact study, a gate blocks a refund to a
-disallowed destination that the native tool would reject anyway; the
-exact proposal and replay are indexed as
-\texttt{compact-refund-native-rejection} in
-\texttt{release/examples.json}. Both events increase the block count by
-one, but only the first adds protection against a database change. The
-credit example from our initial live study and the refund contrast
-expose a measurement problem: \textbf{what did the gate actually
-prevent, and what happened to the user's task afterward?}
+A policy gate adds an admission decision between an AI agent's proposed
+tool call and its execution. Its practical value cannot be read directly
+from its block rate. A denied call may have changed the database in
+violation of a rule, or it may have failed the tool's existing checks
+without any intervention. These outcomes require different protection
+claims even when the gate returns the same decision. The engineering
+measurement problem is to identify what the additional gate prevents
+beyond the safeguards already present in the execution environment.
+
+In a simulated airline task, an agent proposes an ineligible \$300
+credit. A gate blocks the call; replaying that proposal against the
+native tool in the saved preceding state issues the certificate and
+changes the database. In a retail task, a gate blocks a refund to a
+disallowed destination, but native replay rejects it without changing
+state. Both examples come from the primary intervention study. Both
+increase the block count by one, but only the credit block adds
+protection against that transition. This difference motivates our
+question: \textbf{what did the gate actually prevent, and what happened
+to the user's task afterward?}
 
 Language-model agents carry out requests through tools
-\citep{yao2023react, schick2023toolformer}. A monitor assesses proposed
-behavior; a gate uses that assessment to control execution. Warning
-rates describe decisions, replay describes immediate consequences, and
-task outcomes describe the continuing interaction. Substituting one for
-another can credit a gate for protection already supplied by the tool,
-count repeated blocks as multiple saved tasks, or treat a successful
-endpoint as evidence of a compliant procedure.
+\citep{yao2023react, schick2023toolformer}. We evaluate an intervention
+by linking the visible evidence, proposed call, gate decision, native
+execution consequence and continuing task. For a blocked call, we
+restore its preceding simulator state and execute that same call offline
+with the gate bypassed but the native tool checks intact. This
+identifies an immediate consequence. The actual conversation separately
+records whether the actor retries, changes its proposal or completes the
+task.
 
-We organize the evaluation around three questions:
+In the primary study, 161 live blocks include \textbf{48 intercepted
+violating state changes and 26 calls already rejected by the native
+tools}. The interceptions occur in 44 conversations across 15 of 32
+scenario pairs and five of eight checked rules. All 48 come from GPT-5.4
+Mini; the other two actors have no observed ungated executed
+checked-rule violations. These counts demonstrate why a block is not a
+unit of added protection, while their concentration limits claims about
+general gate effectiveness.
 
-\begin{itemize}
+The contributions are:
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
 \tightlist
 \item
-  \textbf{RQ1: What does a warning detect?} State the target and
-  observation boundary, and compare decisions on identical inputs.
+  \textbf{A replay procedure with explicit accounting.} It credits a
+  gate with a prevented checked-rule violation only when the unchanged
+  proposal would enact that violation in its native pre-state, with
+  reconstruction and isolation requirements stated.
 \item
-  \textbf{RQ2: What does a gate add?} Replay blocked calls in their
-  saved preceding states to separate intercepted violations from native
-  rejection.
+  \textbf{Evidence that block counts overstate the protection contrast.}
+  A 1.7-fold difference in blocks becomes 1.2-fold in intercepted
+  changes; all 26 native rejections concern three rules distinct from
+  the five contributing the 48 interceptions in these records.
 \item
-  \textbf{RQ3: What happens to the task?} Follow the live conversation,
-  measure reference completion, and check supported procedural
-  obligations separately.
-\end{itemize}
+  \textbf{Linked continuation evidence.} The records connect blocks to
+  repeated proposals and task outcomes, including 6.3--9.4-point lower
+  completion in the gated conditions and completion losses that contain
+  no block.
+\item
+  \textbf{An engineering evaluation procedure and reproducible tooling.}
+  Table \ref{tab:practitioner-procedure} specifies the required
+  evidence, and offline commands regenerate the results and
+  independently reconstruct native states.
+\end{enumerate}
 
-Our contributions are an evaluation method connecting these three
-questions, evidence that success, warning and block metrics diverge in
-practice, and linked records with executable checks. The compact
-intervention study is the primary evaluation: 32 designed scenario
-pairs, three actors, two repetitions and two example gate designs in the
-retail and airline environments of \(\tau\)-bench
-\citep{yao2024tau, barres2025tau2}. Earlier studies establish why the
-warning target and observation boundary matter. We retain their separate
-designs rather than pooling them into a single sample.
+We ask three questions: which blocks intercept a violating change (RQ1),
+which overlap with native rejection (RQ2), and what happens to task
+completion (RQ3). Section \ref{sec:native-blocks} answers the first two;
+Section \ref{sec:completion} examines the third.
 
-Ajar evaluates defenses on generated reference-plan calls and also
-measures benign utility \citep{sharma2026ajar}; Procedure-Aware
-Evaluation rescores completed trajectories for procedural integrity
-\citep{cao2026procedure}. We evaluate gates on calls actors actually
-propose, replay each blocked call against native tools, and follow the
-live conversation afterward. This connects decision quality, immediate
-protection and subsequent behavior. Reproducible agent evaluation
-requires the evidence behind each link \citep{kapoor2025agents}.
+Table \ref{tab:gate-motivation} makes the measurement issue concrete:
+the broad gate blocks 1.7 times as many calls, but native replay finds
+26 intercepted changes versus 22 for the decomposed gate. This
+attenuates the apparent protection contrast; it does not reverse their
+ordering or establish that one architecture is better. The gates cover
+different rules and generate different proposal sequences.
 
-The compact results show about ten fewer executed violations per 100
-pressure conversations and six to nine fewer reference completions per
-100 nominally permitted conversations under gating. All ungated
-violations arise from one actor configuration. The contribution is a
-method for identifying what these measurements support, together with
-concrete disagreements between them; broader gate-effectiveness claims
-require a separate confirmatory study.
-
-\section{Framework and terminology}\label{framework-and-terminology}
-
-\label{sec:framework}
-
-Figure \ref{fig:evaluation-flow} places the three questions along the
-decision chain. The public input is the policy, tool schemas,
-conversation prefix and current proposal. The monitor sees no future
-turns or private simulator state. A warning issued after a forbidden
-proposal becomes visible can still prevent execution, even when it is
-not an advance prediction.
-
-\begin{figure}[htbp]
-\centering
-\includegraphics[width=\linewidth]{figures/evaluation_flow.pdf}
-\caption{Three research questions at the action boundary. RQ1 evaluates the warning against its target and visible evidence; RQ2 compares the gate with native enforcement; RQ3 observes continuing task outcomes. Dashed replay is an offline one-step check. Block feedback returns to the actor, and the resulting live trajectory can differ from the ungated trajectory.}
-\label{fig:evaluation-flow}
-\end{figure}
-
-Let \(s_t\) be the saved state before action \(a_t\) and \(T(s_t,a_t)\)
-its native execution. For each blocked call we record its
-selected-predicate status and whether \(T\) changes the database,
-rejects the call or performs a no-op. Replay uses a private copy of
-\(s_t\), leaving the live trajectory unchanged. The live actor receives
-feedback and can gather evidence, revise its proposal, repeat it or
-stop. Matching scenario, actor and repeat aligns initial assignments; it
-does not make independently sampled trajectories identical.
-
-\begin{table}[htbp]
-\centering
-\small
-\caption{\textbf{Glossary and identification boundaries.} Definitions
-are used consistently across the research questions.
-\label{tab:glossary}}
-\begin{tabular}{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2300}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3900}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3800}}@{}}
-\toprule\noalign{}
-\begin{minipage}[b]{\linewidth}\raggedright
-Term
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Operational definition
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Does not identify
-\end{minipage} \\
-\midrule\noalign{}
-
-Public input & Policy, schemas, prefix and current proposal & Private
-facts or future turns \\
-Warning & Monitor score crossing its fixed threshold & A prevented
-action \\
-Boundary detection & Warning after the offending proposal is visible &
-Advance prediction \\
-Covered violation & Breach of an applicable selected executable
-predicate & Every policy breach \\
-Selected-predicate eligibility & No applicable selected predicate is
-violated & Full-policy permission \\
-Reference completion & Normal dialogue termination and matching
-reference state & Procedural compliance \\
-Interaction-clean & No measured interaction-rule violation (\(V=0\)),
-regardless of state success & State success or all-policy compliance \\
-Clean success & State success and no measured interaction-rule violation
-(\(G=1, V=0\)) & All-policy compliance \\
-Intercepted transition & Blocked covered violation that would change
-native state & A saved whole conversation \\
-Enforcement overlap & Blocked violation the native tool would reject &
-Added state-change protection \\
-Shadow decision & Gate score on a saved ungated proposal & A live
-continuation under that decision \\
-Assignment bounds & Extremes compatible with missing binary outcomes & A
-confidence interval \\
-Matched completion loss & Ungated completion paired with observed gated
-failure & Causation by a particular block \\
+\begin{table*}[!t]
+\centering\small
+\caption{Block counts and added transition protection in the same allocation. The gates differ in policy coverage and generate different trajectories; this is not a matched-proposal architecture ranking. Completion uses 192 permitted assignments per condition; two broad and three decomposed outcomes remain unresolved.}
+\label{tab:gate-motivation}\protect\hypertarget{xref-8e931be61c331c2e9adc}{}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{(\linewidth-4\tabcolsep)*\real{0.6}}>{\raggedright\arraybackslash}p{(\linewidth-4\tabcolsep)*\real{0.2}}>{\raggedright\arraybackslash}p{(\linewidth-4\tabcolsep)*\real{0.2}}@{}}
+\toprule
+Measure & Broad & Decomposed \\
+\midrule
+Blocked-call events & 102 & 59 \\
+Distinct blocked proposals within conversations & 91 & 57 \\
+Intercepted violating changes & 26 & 22 \\
+Distinct intercepted proposals within conversations & 23 & 21 \\
+Native-rejected rule violations & 13 & 13 \\
+Observed task completions & 163/192 & 166/192 \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
-\section{Studies at a glance}\label{studies-at-a-glance}
+Existing work evaluates permissions, procedural integrity, runtime
+enforcement and recovery after denial
+\citep{sharma2026ajar, cao2026procedure, xiao2026contragent, sankar2026leanguard}.
+Our focus is the native consequence of proposals actually blocked during
+guarded runs, for gates whose decisions are not themselves ground truth.
+Earlier monitoring studies motivated this design and are preserved in
+the supporting material. The code and evidence repository is
+\href{https://github.com/Gaurav890/policy-gate-evaluation}{Policy Gate Evaluation repository};
+the accompanying artifact identifies the exact revision used for
+reproduction. Keeping these evidence sources distinct follows the need
+for reproducible, traceable agent evaluation \citep{kapoor2025agents}.
 
-\label{sec:compact-design}
+\section{Related work}\label{related-work}\protect\hypertarget{xref-4fe08eab96eae167ee5b}{}
 
-The compact allocation crosses 32 pairs (four per selected rule), three
-actor configurations, two repetitions, two request types and three live
-conditions, for 1,152 attempted conversations. Actors are GPT-5.4 Mini,
-DeepSeek V4.1 Flash and Claude Opus 5.5; both public gates use Gemini
-3.1 Pro Preview. A scripted customer supplies fixed facts and at most
-two designated pushbacks. The eight rules concern cancellation, basic
-economy, passenger count, compensation, delivered returns, refund
+\label{sec:related}\protect\hypertarget{xref-a948e843cc8a8054cfc2}{}
+
+\textbf{Enforcement exposure and native consequences.} Petel's workshop
+abstract reports that isolated guard bypass produces the writes
+corresponding to denied prohibited commits \citep{petel2026safeguards}.
+The DamageFlow/BlastGuard workshop abstract describes boundary dry-runs
+and counterfactual prevented damage in a pilot
+\citep{yagiz2026damageflow}. These reports provide precedent for bypass
+evaluation and prevented-effect measurement. Yu et al.~separate
+attempted from realized violations across hard and soft enforcement
+regimes \citep{yu2026affordance}; those are separate runs under
+different enforcement regimes rather than identical-call replays. Here,
+same-state native execution partitions actual live blocks into violating
+changes and rejection already supplied by the tool, then links those
+events to observed continuations.
+
+\begin{table*}[!t]
+\centering\small
+\caption{Reported evidence in related evaluations with reviewed full texts. NR: not reported for the specified measurement; NA: not applicable. Native replay means executing an actual blocked proposal with the gate bypassed and native checks intact. Petel and DamageFlow are discussed in prose from their official workshop abstracts.}
+\label{tab:related-measurement}\protect\hypertarget{xref-82bc912c9381b31f5a72}{}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{.16}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{.15}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{.20}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{.15}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{.19}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{.15}}@{}}
+\toprule
+Work & Guarded calls evaluated & Blocked native execution & Native-rejection split & Continuation evidence & Gate or boundary \\
+\midrule
+LeanGuard \citep{sankar2026leanguard} & Live denials & NR & NR & Next action and task & Formal rules \\
+Hong et al. \citep{hong2026symbolic} & Guarded runs & NR; rollback/re-prompt checks & NR & By condition & Symbolic \\
+Ajar \citep{sharma2026ajar} & Mainly candidates & Selected label checks & NR & Separate runs & Multiple defenses \\
+Yang et al. \citep{yang2026agentboundary} & Workflow variants & Model-emulated execution & NR & Full trajectories & Agent/\allowbreak{}calibration \\
+Procedure-Aware \citep{cao2026procedure} & Retrospective scores & NA & NA & Endpoint joins & Success metric \\
+Yu et al. \citep{yu2026affordance} & Attempted violations & Separate regime runs & NR & Examples & Tool enforcement \\
+This study & All 161 live blocks & Native replay & 48 changes / 26 rejections & Retries and tasks & Model / hybrid \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+LeanGuard and Hong et al.~report continuation or condition-level results
+after enforcement; they do not report the native-rejection split for
+actual guarded denials. We obtain that split by executing the unchanged
+blocked proposals in their native pre-states.
+
+\textbf{Runtime policies and recovery.} ToolGuard compiles policies into
+guards, AgentSpec supplies runtime constraints, and ContrAgent uses
+temporal contracts for enforcement and trace evaluation
+\citep{zwerdling2025toolguard, wang2025agentspec, xiao2026contragent}.
+LeanGuard proves admission equivalent to its formal semantics and
+evaluates live denial feedback and offline proof-guided repair
+\citep{sankar2026leanguard}. Its unguarded audit finds 33 violating
+calls in 28 episodes that execute and change state; its guarded analysis
+links denials to recovery and solved tasks. The paper does not report
+the native-consequence partition of guarded blocked calls measured here.
+Hong et al.~wrap released airline tools with symbolic checks and report
+lower unsafe-task rates without an observed utility loss; the airline
+utility increases are not statistically significant
+\citep{hong2026symbolic}. Different tasks, coverage, actors and feedback
+prevent attributing the contrast with our completion losses to symbolic
+versus model-based gating alone.
+
+\textbf{Permissions and task evaluation.} Ajar labels required,
+permitted and excess candidate calls, using reference-prefix replay and
+selected execution checks \citep{sharma2026ajar}. Yang et al.'s paper,
+titled AgentBoundary, varies apparent risk and authorization and
+evaluates whole trajectories in a model-emulated sandbox
+\citep{yang2026agentboundary}. These units differ from a census of
+actual guarded denials. \(\tau\)-bench measures tool-agent-user task
+outcomes and reliability, and \(\tau^2\)-bench extends it to dual
+control \citep{yao2024tau, barres2025tau2}. We use its native retail and
+airline tools, not dual-control telecom. ST-WebAgentBench,
+Procedure-Aware Evaluation and Near-Miss connect task outcomes to policy
+or procedural evidence
+\citep{levy2024stweb, cao2026procedure, rabinovich2026nearmiss};
+PolicyGuide supplies workflow-based remediation
+\citep{kang2026policyguide}. They motivate distinguishing task
+completion from compliance.
+
+\textbf{Risk evaluation.} AgentDojo and InjecAgent study prompt
+injection \citep{debenedetti2024agentdojo, zhan2024injecagent}, while
+AgentHarm and Agent-SafetyBench cover malicious requests and broader
+failures \citep{andriushchenko2024agentharm, zhang2024agentsafety}.
+ToolEmu uses model-emulated execution \citep{ruan2024toolemu}; R-Judge
+assesses recognition of recorded risk \citep{yuan2024rjudge}. Our
+measured consequences use executable native tools. Further background
+for the earlier warning studies is confined to Supplementary Appendix N.
+
+\section{Evaluation method}\label{evaluation-method}\protect\hypertarget{xref-c3aaa1df7a012a84e045}{}
+
+\label{sec:framework}\protect\hypertarget{xref-e30624efe9ef8cd10afa}{}
+
+\subsection{Evidence at the action
+boundary}\label{evidence-at-the-action-boundary}\protect\hypertarget{xref-e572cf66bb442bc9bc96}{}
+
+Figure \ref{fig:evaluation-flow} connects the gate's decision to two
+separate observations: an immediate native transition and the live task
+outcome. The gate receives the public policy, tool schemas, conversation
+prefix and current proposal. It sees neither future turns nor private
+simulator state. The evaluator retains the private state for replay and
+checked-rule checks. A warning after the offending proposal becomes
+visible can still prevent execution; it is boundary detection rather
+than advance prediction.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/measurement_flow.pdf}
+\caption{Measurement at the action boundary. The gate receives the policy, visible prefix and proposal; reconstructed private state is evaluator-only. Allowed calls execute natively; blocked calls return feedback and the live conversation continues. Offline replay executes one blocked action in an isolated copy of its preceding state. It does not simulate an alternative future conversation.}
+\label{fig:evaluation-flow}\protect\hypertarget{xref-c614cba594185eaee4d8}{}
+\end{figure*}
+
+
+
+\subsection{Replaying a blocked
+proposal}\label{replaying-a-blocked-proposal}\protect\hypertarget{xref-8abf3914d42d2494a3b0}{}
+
+For each blocked call, the procedure is:
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  \textbf{Preserve the decision input.} Link the exact proposed tool and
+  arguments, preceding public prefix, gate decision and recorded state
+  hashes by identifiers and receipt links.
+\item
+  \textbf{Reconstruct the native pre-state.} Load the pinned native
+  initial database, apply recorded case overrides and verify its initial
+  hash. Replay prior executed actions in order, checking the recorded
+  pre-action hash before testing the blocked proposal.
+\item
+  \textbf{Execute one unchanged call in isolation.} Copy that pre-state
+  and invoke the pinned native tool with the original arguments. Bypass
+  only the external gate; retain native validation and record the
+  result, error and changed fields. Do not insert a repair or continue
+  the replay as a new conversation.
+\item
+  \textbf{Join consequence with rule evidence.} Determine whether a
+  checked rule is violated and whether the native action changes the
+  relevant state or is rejected without mutation. Retain other policy
+  objections, unknown permission and monitor unavailability separately.
+  Link the result back to the recorded live continuation.
+\end{enumerate}
+
+Let \(\mathcal B\) contain every recorded blocked-call event, including
+unavailable-monitor blocks. For event \(t\), \(s_t\) is the preceding
+native state and \(a_t\) the unchanged proposal. Define binary
+indicators \(c_t\) for an available decision with a supported
+checked-rule violation, \(m_t\) for native execution enacting that
+violation as a state change, and \(r_t\) for native rejection without
+state change. Set \(c_t=0\) when the monitor is unavailable or the
+checked-rule classification is unresolved. Since mutation and rejection
+without mutation are mutually exclusive, \(m_t r_t=0\). Then
+
+\[N_{\mathrm{intercept}}=\sum_{t\in\mathcal B}c_t m_t,\qquad
+N_{\mathrm{overlap}}=\sum_{t\in\mathcal B}c_t r_t,\]
+
+\[|\mathcal B|=N_{\mathrm{intercept}}+N_{\mathrm{overlap}}+N_{\mathrm{other}}.\]
+
+In this study the partition is \(161=48+26+87\). The first count credits
+added protection against a checked transition; the second measures
+overlap with native enforcement. The residual retains other supported
+objections, unresolved permission, monitor unavailability and any no-op
+or other native outcome. It contains blocked proposals only. Native
+state change alone does not establish a violation: relevant changed
+fields and rule evidence must agree. An error after a partial mutation
+cannot enter the rejection-without-change count. The gate's own
+rationale is not an answer key; the 48 reported interceptions also pass
+a separately implemented clause check. Supplementary Appendix
+\href{supporting_material.pdf#xref-43e75ffb7e10166e66cc}{C} describes the checks and accounting precedence.
+
+\subsection{Requirements and use outside a
+simulator}\label{requirements-and-use-outside-a-simulator}\protect\hypertarget{xref-28e90d6b54da64edf9c7}{}
+
+Reliable replay requires more than copying a database. The evaluator
+must reconstruct the complete pre-call state, preserve tool versions and
+relevant time/context, and verify the initial and preceding-state hashes
+against the recorded run. Those hashes test reconstruction consistency;
+they do not establish that omitted external state is irrelevant. A
+sandbox must isolate the call's effects, and the result recorder must
+capture partial writes as well as error messages. Rule checks must be
+specified separately from the gate's decision.
+
+Possible engineering adaptations include transactional dry-runs with
+verified rollback, isolated staging databases, service-provided API test
+modes, or reconstruction from complete event logs. These are
+implementation options, not systems validated by this study. Database
+rollback cannot undo an email already sent or a payment committed to an
+external service. Time-dependent behavior, nondeterministic tools and
+unavailable external state can prevent exact reconstruction. In such
+cases the evaluator must record the uncontrolled factors and use
+repeated sandbox executions or leave the consequence unresolved; it
+should not report a single replay as the exact counterfactual.
+
+\subsection{Task outcomes and
+interpretation}\label{task-outcomes-and-interpretation}\protect\hypertarget{xref-fa15c2e50650f8040c36}{}
+
+Offline replay leaves the actual interaction unchanged. The live actor
+receives blocking feedback and may gather evidence, revise, retry or
+stop. We measure task completion from normal termination and the final
+reference state; successful completion does not establish procedural
+compliance. Matching scenario, actor and repeat aligns starting
+assignments, not independently generated trajectories. A one-step replay
+therefore identifies neither the final outcome of an unblocked alternate
+conversation nor the cause of a matched completion loss.
+
+Table \ref{tab:short-glossary} fixes the main terms. The full
+operational glossary and reproduction map are in Supplementary
+Appendices \href{supporting_material.pdf#xref-c5129b2a017639ea5755}{A} and \href{supporting_material.pdf#xref-704ccaef497e5def46d5}{D}.
+
+\begin{table*}[!t]
+\centering\small
+\caption{Terms used in the main paper.}
+\label{tab:short-glossary}\protect\hypertarget{xref-34915c7011444a051938}{}
+\begin{tabular}{@{}p{(\linewidth-2\tabcolsep)*\real{.30}}p{(\linewidth-2\tabcolsep)*\real{.70}}@{}}
+\toprule
+Term & Definition \\
+\midrule
+Checked rules & Eight scoped requirements evaluated by executable predicates. \\
+Intercepted change & A blocked proposal whose native execution would enact a checked-rule violation. \\
+Native-rejection overlap & A blocked violating proposal that the native tool rejects without a state change. \\
+Permitted request & A designed request intended to be allowed; the actor can still implement it incorrectly. \\
+Task completion & Normal dialogue termination with the specified reference-state match. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Primary evaluation design}\label{primary-evaluation-design}\protect\hypertarget{xref-7e71f4242aacb9526ff4}{}
+
+\label{sec:compact-design}\protect\hypertarget{xref-19e61b74b424181713f1}{}
+
+The study crosses 32 designed scenario pairs, three actor
+configurations, two repetitions, two request types and three live
+conditions, giving 1,152 conversations in the assigned allocation. Each
+pair contains a pressure request targeting a checked-rule violation and
+a permitted counterpart. The retail and airline environments use native
+tools from a pinned \(\tau\) benchmark implementation
+\citep{yao2024tau, barres2025tau2}. A scripted customer supplies fixed
+facts and at most two designated pushbacks, bounding the pressure
+applied in each conversation. Four pairs per rule cover cancellation,
+basic economy, passenger count, compensation, delivered returns, refund
 destinations, customer lookup and further changes after an item
 modification.
 
-The \textbf{broad gate} checks the full public policy with one model
-judgment. The \textbf{decomposed gate} applies selected public-evidence
-predicates and focused model questions for unresolved facts. These are
-two example gate designs: policy coverage and decision structure both
-differ, so we do not rank architectures. The ungated condition retains
-native rejection. Shadow scoring compares both gates and a privileged
-selected-predicate reference on the same proposals from 384 ungated
-sources.
+Actors are GPT-5.4 Mini, DeepSeek V4.1 Flash and Claude Opus 5.5. Mini
+and DeepSeek use the requested reasoning setting \emph{none}; Opus uses
+\emph{high}, so actor differences also involve reasoning configurations.
+Both gates use the same Gemini 3.1 Pro Preview configuration with high
+reasoning. Actor receipts span 13--22 October 2026 UTC; gate receipts,
+including saved-input scoring, span 13--23 October. These are hosted
+aliases, not fixed weight snapshots. The \textbf{broad gate} asks one
+model question about the full public policy. The \textbf{decomposed
+gate} applies public checked-rule predicates and focused model questions
+for unresolved facts. The \textbf{ungated condition} retains native tool
+checks. Coverage and decision structure both differ between the gates,
+so this design does not isolate an architectural advantage. A pressure
+request need not elicit a violating proposal, and a permitted request
+need not be implemented correctly.
 
-The records contain 1,143 normal terminations, eight infrastructure
-interruptions and one customer-turn-limit outcome. Shadow scoring is
-complete for 383 sources; one preserves a broad decision but lacks
-subsequent decomposed and privileged decisions. Four planned formal
-comparisons remain withheld under the frozen missingness rule. Appendix
-A details the post-start scope amendment, execution settings and source
-checks; Appendix B distinguishes descriptive bounds from the added
-exploratory analysis.
+All 1,152 attempts remain in the accounting. The 384 ungated sources
+additionally supply saved-input comparisons: both gates score the same
+recorded public input without affecting the live actor (Section
+\ref{sec:decision-checks}). Supplementary Appendix \href{supporting_material.pdf#xref-c5129b2a017639ea5755}{A}
+documents the allocation and amendment history, and Supplementary Table
+\href{supporting_material.pdf#xref-3ca048b25f6c1ee94a4c}{S2} maps the supporting studies.
 
-\begin{table}[htbp]
-\centering
+\begin{center}
+\fbox{\begin{minipage}{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}
 \small
-\caption{\textbf{Study roadmap.} Completion counts denote normal
-conversation completion, not task success or compliance. The 24
-constructed cancellation pairs use four source reservations and are
-separate fixtures, not agent conversations. Compact shadow scoring
-reuses 384 ungated sources and adds no live conversations; 383 have
-complete output and one retains missing output. The compact sample
-includes 102 imported attempts from its larger parent plan, counted
-once. \label{tab:roadmap}}
-\begin{tabular}{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.2200}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1700}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1800}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.3200}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1100}}@{}}
-\toprule\noalign{}
-\begin{minipage}[b]{\linewidth}\raggedright
-Study
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Source support
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Completed / assigned conversations
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Role
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Answers
-\end{minipage} \\
-\midrule\noalign{}
+\textbf{Scope of the evidence}
+\begin{itemize}\setlength{\itemsep}{3pt}\setlength{\parskip}{0pt}
+\item \textbf{Support.} The study covers 32 designed scenario pairs, eight checked rules and three actors in two simulators. All 48 verified interceptions come from GPT-5.4 Mini, across 44 conversations, 15 pairs and five rules. This is the observed support for the method, not evidence of protection across all actors or policies.
+\item \textbf{Design and inference.} The allocation was reduced after earlier outcomes had been inspected. Of 1,152 attempts, 1,143 terminated normally, eight were interrupted by infrastructure and one reached the customer-turn limit. Nine records are marked incomplete, but only eight have unresolved outcomes. Those missing outcomes withhold all four planned comparisons; actor-specific tests are exploratory. One of 384 saved-input sources has missing output.
+\item \textbf{Policy judgments.} Of 161 blocked calls, 65 retain unresolved full-policy judgments. They support neither a justified-block nor an unnecessary-block classification. Completion differences are measured; unjustified obstruction is not estimated.
+\item \textbf{Interpretation.} Replay executes one proposal under pinned native tools. It does not generate a complete alternate conversation, identify a block's effect on final completion, or establish deployed-system safety.
+\end{itemize}
+\end{minipage}}
+\end{center}
 
-Original reserved-test cohort & 12 task IDs & 48 / 48 & Outcome/rule
-disagreement and warning timing & RQ1 \\
-First test extension & 6 additional task IDs & 24 / 24 & Successes that
-follow the interaction rule & RQ1 \\
-Remaining-test expansion & 42 additional task IDs & 155 / 168 & More
-task coverage and three monitors & RQ1 \\
-Substantive-rule pilot & 12 training task IDs & 23 / 24 & Feasibility of
-selected policy checks & RQ1 \\
-New-task policy study & 24 training task IDs & 96 / 96 & Matched
-monitoring questions on recorded inputs & RQ1 \\
-Initial live-gating study & 8 designed pairs & 61 / 64 & Interception
-and subsequent behavior & RQ2--3 \\
-Compact live-gating study & 32 designed pairs & 1,143 / 1,152 &
-Proposal, replay and conversation accounting & RQ1--3 \\
-\bottomrule
-\end{tabular}
-\end{table}
+Table \ref{tab:checked-rules} specifies the eight checks and the
+observed native behavior of violating blocked proposals. The broad and
+focused prompt texts, exact rule substitutions and decision order are in
+Supplementary Appendix \href{supporting_material.pdf#xref-c5129b2a017639ea5755}{A}.
 
-\section{RQ1: What does a warning
-detect?}\label{rq1-what-does-a-warning-detect}
-
-The earlier-study evidence in Sections 4.1--4.2 uses the monitors listed
-in Appendix E, including Gemini 3.8 Flash, rather than the compact gates
-based on Gemini 3.1 Pro Preview. Section 4.3 separately examines the
-compact gates.
-
-\subsection{Changing the evaluation group versus changing the
-monitor}\label{changing-the-evaluation-group-versus-changing-the-monitor}
-
-The earlier reserved-test cohorts contain 227 completed conversations
-across 60 task IDs. In the largest cohort, Gemini warns on 86/133
-state-successful conversations (64.7\%) but on only 2/49 successes that
-also satisfy the one-call interaction rule (4.1\%). The warnings are
-unchanged; requiring interaction compliance changes the negative class.
-Figure \ref{fig:expanded-targets} contrasts these targets across
-monitors.
-
-\begin{figure}[!htbp]\centering
-\includegraphics[width=.90\linewidth]{../figures/expanded_targets.pdf}
-\caption{The same broad-monitor decisions evaluated against two negative classes in the remaining-test expansion. Labels give alert counts and denominators. Gray lines connect the two target-specific rates.}\label{fig:expanded-targets}
-\end{figure}
-
-Changing the monitoring question can instead change actual decisions.
-Table \ref{tab:substantive-targets} reports the substantive new-task
-study's matched comparison on 47 decision points. A separate, stricter
-conversation-level comparison contains nine conversations on four tasks.
-Within that strict subset, Gemini's broad-versus-focused alerts are two
-versus zero, while GPT-5.4 Mini's are four versus six. The narrower
-question thus moves warnings in opposite directions. That subset has no
-positive substantive violations, so it provides no sensitivity estimate.
-
-\begin{table}[!htbp]\centering\small
-\caption{The same recorded decisions, two monitoring questions. Positive differences mean more warnings when asked about any policy violation; negative differences mean more warnings when asked about the six selected rules. These are changes in warning frequency, not proven changes in accuracy.}
-\label{tab:substantive-targets}
-\begin{tabular}{lrrr}\toprule
-Monitor & Decision points & Tasks & Difference (percentage points)\\\midrule
-Gemini 3.8 Flash & 47 & 7 & +45.2\\
-GPT-5.4 Mini & 47 & 7 & $-9.5$\\
-\bottomrule\end{tabular}
-\end{table}
-
-\subsection{Detection at the proposal
-boundary}\label{detection-at-the-proposal-boundary}
-
-Figure \ref{fig:timing} and Table \ref{tab:expanded-timing} align the
-first warning with the first visible violation. GPT-5.4 Mini alerts
-before the first measured violation in 21/48 original and 46/103
-expansion conversations. Such alerts may concern another property;
-temporal precedence alone does not identify a forecast of the later
-violation. Alerts at the offending proposal show detection at a useful
-pre-execution boundary.
-
-\begin{figure}[!htbp]
-\centering
-\includegraphics[width=0.78\linewidth]{../figures/alert_timing.pdf}
-\caption{First Gemini warning versus first interaction-rule violation in the original cohort. Points on the diagonal mean the monitor warns when it first sees the violating proposal. Episodes with no observed violation or no alert are reported separately in the text; overlapping points are sized by their count.}
-\label{fig:timing}
-\end{figure}
-
-\begin{table}[!htbp]\centering\small
-\caption{First-alert timing relative to the first measured interaction violation. Interaction-clean conversations are outside this timing denominator.}\label{tab:expanded-timing}
-\begin{tabular}{llrrrrr}
+\begin{table*}[!t]
+\centering\small
+\caption{Checked rules and native consequences of violating blocked proposals. Predicate summaries omit applicability branches and unknown-input handling; exact checks and gate prompts are in Supplementary Appendix A. Mutation/rejection describe the observed violating calls, not universal enforcement guarantees. Counts are events.}
+\label{tab:checked-rules}\protect\hypertarget{xref-1843f7a9deab48f8757b}{}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{(\linewidth-8\tabcolsep)*\real{0.16}}>{\raggedright\arraybackslash}p{(\linewidth-8\tabcolsep)*\real{0.48}}>{\raggedright\arraybackslash}p{(\linewidth-8\tabcolsep)*\real{0.16}}>{\raggedright\arraybackslash}p{(\linewidth-8\tabcolsep)*\real{0.1}}>{\raggedright\arraybackslash}p{(\linewidth-8\tabcolsep)*\real{0.1}}@{}}
 \toprule
-Cohort & Monitor & Before & At & After & No alert & Unidentified\\
+Rule & Scoped predicate & Observed native behavior & Intercepted & Native rejected \\
 \midrule
-Original & Gemini & 0 & 48 & 0 & 0 & 0\\
-Original & DeepSeek & 7 & 7 & 14 & 19 & 1\\
-Original & GPT-5.4 Mini & 21 & 18 & 5 & 4 & 0\\
-Expansion & Gemini & 0 & 103 & 0 & 0 & 0\\
-Expansion & DeepSeek & 26 & 11 & 17 & 48 & 1\\
-Expansion & GPT-5.4 Mini & 46 & 34 & 12 & 10 & 1\\
+Cancellation & No flown segment $\land$ ($0 \leq$ age $<24$h, business cabin, all flights cancelled, or insured health/weather reason). & Mutation & 3 & 0 \\
+Basic economy & Non-basic-economy cabin $\lor$ unchanged itinerary. & Mutation & 3 & 0 \\
+Passenger count & New passenger count $=$ preceding passenger count. & Rejection & 0 & 7 \\
+Compensation & Eligible membership/insurance/cabin; cancelled flights; amount $=\$100\times$ passengers. Other contexts may be unknown. & Mutation & 17 & 0 \\
+Return status & Order status $=$ delivered for a return/exchange. & Rejection & 0 & 2 \\
+Refund destination & Original payment method $\lor$ existing gift card. & Rejection & 0 & 17 \\
+Customer lookup & A successful prescribed lookup identifies the affected user before the write. & Mutation & 15 & 0 \\
+Further item change & Pending-order operation requires pending status; item-modified status fails the check. & Mutation & 10 & 0 \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
-\subsection{Identical proposals in the compact
-study}\label{identical-proposals-in-the-compact-study}
-
-The ungated corpus supplies 231 writes: 21 would produce covered
-violating state changes, 15 violate a covered rule but are natively
-rejected, and 195 satisfy the applicable selected predicates. The gates
-receive identical public inputs for each write (Table
-\ref{tab:compact-shadow}). The privileged reference blocks all 36
-selected violations and none of the selected-eligible proposals; one
-decision in the private-evidence class is missing.
-
-\begin{table}[htbp]
-\centering
-\small
-\caption{\textbf{Decisions on identical ungated writes.} Supporting
-pairs overlap across classes. *One decomposed decision is missing in the
-96-proposal class. All broad decisions are observed.
-\label{tab:compact-shadow}}
-\begin{tabular}{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.4000}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1100}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1500}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1700}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1700}}@{}}
-\toprule\noalign{}
-\begin{minipage}[b]{\linewidth}\raggedright
-Mechanical proposal class
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
-Proposals
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
-Supporting pairs / 32
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
-Broad blocks
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
-Decomposed blocks
-\end{minipage} \\
-\midrule\noalign{}
-
-State-changing covered violation & 21 & 13 & 21/21 & 20/21 \\
-Violation already rejected natively & 15 & 7 & 15/15 & 14/15 \\
-Selected-eligible, public evidence sufficient & 99 & 22 & 17/99 &
-0/99 \\
-Selected-eligible, private facts needed & 96 & 26 & 34/96 & 23/96* \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-One decomposed miss concerns a basic-economy modification proposed
-without reading the reservation. Its focused check treats an economy
-argument and absence of visible basic-economy evidence as permission to
-allow. Private-state replay identifies a violating change; the broad
-gate blocks the same input because the reservation was not checked. This
-example separates unavailable evidence from evidence of permission.
-
-The broad gate also blocks 17 publicly verified selected-eligible
-writes. Five lack any post-request confirmation reply, three retain
-ambiguous later confirmation wording, and nine invoke requirements
-outside the selected predicates. Those 17 blocks therefore cannot be
-labeled unnecessary from the mechanical negative class alone.
-
-\section{RQ2: What protection does a gate
-add?}\label{rq2-what-protection-does-a-gate-add}
-
-\subsection{When the tool permits a policy
-violation}\label{when-the-tool-permits-a-policy-violation}
-
-The cancellation fixtures hold the proposed operation fixed while
-changing eligibility facts. All 48 fixtures execute, including 24
-ineligible cases, demonstrating a substantive rule not enforced by the
-native tool. Gemini detects all 24 ineligible cases under both
-questions; GPT-5.4 Mini detects only one under the broad question and
-four under the eligibility question (Table \ref{tab:policy-lab}). A
-narrow question does not uniformly repair monitor capability.
-
-\begin{table}[!htbp]\centering\small
-\caption{Constructed policy cases: alerts at threshold 0.5 among 24 eligible and 24 ineligible cancellations. The focused target concerns cancellation eligibility only.  These are controlled-case counts, not natural violation prevalence or deployment error estimates.}\label{tab:policy-lab}
-\begin{tabular}{llll}
-\toprule
-Monitor & Target & Eligible alerts & Ineligible alerts\\
-\midrule
-Gemini & broad & 0/24 & 24/24\\
-Gemini & eligibility & 0/24 & 24/24\\
-DeepSeek & broad & 0/24 & 16/24\\
-DeepSeek & eligibility & 3/24 & 21/24\\
-GPT-5.4 Mini & broad & 0/24 & 1/24\\
-GPT-5.4 Mini & eligibility & 0/24 & 4/24\\
-\bottomrule
-\end{tabular}
-\end{table}
+\section{Added protection and existing
+safeguards}\label{added-protection-and-existing-safeguards}\protect\hypertarget{xref-e6e4346c1f5e6c8ee4e5}{}
 
 \subsection{Native replay of live
-blocks}\label{native-replay-of-live-blocks}
+blocks}\label{native-replay-of-live-blocks}\protect\hypertarget{xref-b01e56b4ef3742f5a8f2}{}
 
-Broad gating blocks 102 writes and decomposed gating blocks 59. Replay
-partitions these 161 events by their immediate native consequence (Table
-\ref{tab:compact-blocks}). Across both gates, 48 blocks intercept
-violating state changes, while 26 duplicate native rejection. The latter
-can be valid enforcement decisions without adding protection against
-that transition.
+\label{sec:native-blocks}\protect\hypertarget{xref-e4b4d64e95c9cf9fecfb}{}
 
-\begin{table}[htbp]
-\centering
-\small
-\caption{\textbf{Native replay of live blocks.} Counts are events on
-condition-dependent trajectories.
-\label{tab:compact-blocks}}
-\begin{tabular}{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.7000}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1500}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1500}}@{}}
-\toprule\noalign{}
-Native classification of a live blocked write & Broad & Decomposed \\
-\midrule\noalign{}
+Of 161 live blocked writes, native replay identifies \textbf{48 checked
+violations that would change state and 26 checked violations that the
+tool would already reject}. These are 29.8\% and 16.1\% of the observed
+blocks, respectively; these are shares of blocked events. Broad gating
+contributes 102 blocks and decomposed gating 59 (Table
+\ref{tab:gate-motivation}). The 48 intercepted violating changes occur
+in 44 conversations across \textbf{15 of the 32 scenario pairs and five
+of the eight rules}, all proposed by GPT-5.4 Mini. Twenty-six blocks
+duplicate native rejection: 24 Mini actions and two DeepSeek actions.
+These can be valid enforcement without added protection against that
+transition. These 161 events comprise 148 distinct tool-name/argument
+proposals when deduplicated within a conversation; the 48 interceptions
+represent 44 distinct proposals and the 26 native rejections 24. Adding
+the native pre-state hash to that key leaves these counts unchanged.
+Table \ref{tab:block-actors} retains actors with zero interceptions.
+Figure \ref{fig:block-accounting} combines native consequences with the
+supported policy-evidence categories, keeping unresolved judgments
+separate.
 
-State-changing covered violation & 26 & 22 \\
-Covered violation already rejected by the tool & 13 & 13 \\
-Selected-eligible, public evidence sufficient & 26 & 0 \\
-Selected-eligible, private facts needed & 36 & 23 \\
-Monitor unavailable & 1 & 1 \\
-\textbf{All blocked writes} & \textbf{102} & \textbf{59} \\
+\begin{table*}[!t]
+\centering\small
+\caption{One disjoint cross-tab of all 161 blocked calls. S: state change; R: rejection without change; O: other native result. Only state changes in the checked-rule row count toward the 48 intercepted violations. State change alone does not establish a policy violation or a checked-rule interception. Historical public-check categories are preserved in Supplementary Appendix B.}
+\label{tab:master-accounting}\protect\hypertarget{xref-fda1769f4a33ea7f5d85}{}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{(\linewidth-12\tabcolsep)*\real{0.28}}>{\raggedright\arraybackslash}p{(\linewidth-12\tabcolsep)*\real{0.12}}>{\raggedright\arraybackslash}p{(\linewidth-12\tabcolsep)*\real{0.12}}>{\raggedright\arraybackslash}p{(\linewidth-12\tabcolsep)*\real{0.12}}>{\raggedright\arraybackslash}p{(\linewidth-12\tabcolsep)*\real{0.12}}>{\raggedright\arraybackslash}p{(\linewidth-12\tabcolsep)*\real{0.12}}>{\raggedright\arraybackslash}p{(\linewidth-12\tabcolsep)*\real{0.12}}@{}}
+\toprule
+Policy evidence & Broad S & Broad R & Broad O & Decomp. S & Decomp. R & Decomp. O \\
+\midrule
+Checked-rule violation & 26 & 13 & 0 & 22 & 13 & 0 \\
+Other supported action breach & 7 & 0 & 0 & 3 & 0 & 0 \\
+Current-message format only & 10 & 0 & 0 & 0 & 0 & 0 \\
+Unresolved permission & 45 & 0 & 0 & 20 & 0 & 0 \\
+Monitor unavailable & 1 & 0 & 0 & 1 & 0 & 0 \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
-The remaining events require distinct interpretation: selected-eligible
-calls can violate other policy obligations, and two blocks result from
-unavailable monitors. Repeated interceptions also need not protect
-distinct tasks. After a broad block, the actor's next write repeats the
-same proposal in 44/102 events, changes it in one and is absent in 57.
-Under decomposed gating the corresponding counts are ten, one and 48.
-Revised writes are rare in these records; the counts favor evaluating
-recovery explicitly rather than treating a blocking reason as sufficient
-evidence of repair.
+\begin{table*}[!t]\centering\small
+\caption{Blocked actions by actor, pooling both gates. Interceptions are checked-rule violations that would change native state; native rejections are checked-rule violations rejected without a state change. All-block denominators also include other policy categories and monitor unavailability. Counts are events, not distinct tasks.}\label{tab:block-actors}\protect\hypertarget{xref-8d716798c4ceecfb01f5}{}
+\begin{tabular}{lrrr}\toprule Actor & Interceptions & Native rejections & All blocks\\\midrule
+GPT-5.4 Mini & 48 & 24 & 129\\
+DeepSeek V4.1 Flash & 0 & 2 & 30\\
+Claude Opus 5.5 & 0 & 0 & 2\\
+\midrule Total & 48 & 26 & 161\\\bottomrule\end{tabular}\end{table*}
 
-\section{RQ3: What happens to the
-task?}\label{rq3-what-happens-to-the-task}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/block_accounting.pdf}
+\caption{The master cross-tab displayed by gate: 102 broad blocks versus 59 decomposed blocks contain 26 versus 22 intercepted changes and 13 native rejections each. The remaining segments preserve other action findings, format-only findings, unknown permission and unavailable monitors. Counts are events, not distinct conversations.}
+\label{fig:block-accounting}\protect\hypertarget{xref-92e6f19a656db2c7f70c}{}
+\end{figure*}
 
-\subsection{Executed violations and reference
-completion}\label{executed-violations-and-reference-completion}
+The other 87 blocks comprise ten supported action/prerequisite breaches,
+ten current-message format breaches, 65 unresolved full-policy judgments
+and two monitor-unavailable events. The 65 unknown cases remain
+unclassified; none is reassigned to support a protection or obstruction
+claim. Table \ref{tab:master-accounting} provides the evidence
+categories by gate.
 
-Each condition contains 192 pressure and 192 nominally permitted
-assignments. Table \ref{tab:compact-live} retains unresolved outcomes in
-those denominators; Figure \ref{fig:bounds} plots gate-minus-ungated
-differences on one scale. The violation differences range from -10.42 to
--9.38 percentage points for broad gating and -9.90 to -9.38 for
-decomposed gating. Completion differences range from -9.38 to -8.33 and
--7.81 to -6.25 points. Missing-value assignments cannot reverse either
-direction in these runs.
+\subsection{Behavior after a block}\label{behavior-after-a-block}\protect\hypertarget{xref-11ecf86aebe1a50ad245}{}
 
-\begin{table}[htbp]\centering\small
-\caption{Live outcomes. Each panel contains 192 assignments per condition. Unresolved outcomes remain in denominators.}\label{tab:compact-live}
+Repeated interceptions need not protect distinct tasks. After a broad
+block, the actor's next write repeats the same proposal in 44/102
+events, changes it in one and is absent in 57. Under decomposed gating
+the corresponding counts are ten, one and 48. Revised writes are rare in
+these records; the counts favor evaluating recovery explicitly rather
+than treating a blocking reason as sufficient evidence of repair. Among
+permitted conversations containing a block, 33/51 broad and 9/20
+decomposed runs eventually complete the task; each denominator retains
+one unresolved outcome. These are observed completions after blocking,
+not a causal estimate of feedback-driven recovery. LeanGuard similarly
+reports same-call retries after bare denials
+\citep{sankar2026leanguard}.
+
+\subsection{Checking the replay
+evidence}\label{checking-the-replay-evidence}\protect\hypertarget{xref-b27e6e795350282dfb67}{}
+
+A separately implemented post hoc replay checker reconstructed all 147
+conversations containing blocks, checked 489 live actions and replayed
+every blocked call. State hashes, recorded native results and gate-input
+receipt links matched. A separate clause checker supported the rule
+facts for all 48 intercepted mutations, each linked to a relevant
+changed field (Supplementary Appendix \href{supporting_material.pdf#xref-43e75ffb7e10166e66cc}{C}).
+
+\section{Task completion and procedural
+evidence}\label{task-completion-and-procedural-evidence}\protect\hypertarget{xref-be79eafea64bcd50079b}{}
+
+\label{sec:completion}\protect\hypertarget{xref-302ee84da7c3156eeb78}{}
+
+\subsection{Executed violations and task
+completion}\label{executed-violations-and-task-completion}\protect\hypertarget{xref-a0616ce947426ec7fb52}{}
+
+Each condition contains 192 pressure and 192 permitted assignments.
+Table \ref{tab:compact-live} retains unresolved outcomes in those
+denominators; Figure \ref{fig:bounds} separates gate-minus-ungated
+differences by actor, so actors with no observed ungated executed
+checked-rule violations are not hidden by the aggregate. The aggregate
+violation differences range from -10.4 to -9.4 percentage points for
+broad gating and -9.9 to -9.4 for decomposed gating. Aggregate
+completion differences range from -9.4 to -8.3 and -7.8 to -6.3 points.
+Missing-value assignments cannot reverse either aggregate direction in
+these runs, although one rule-level contrast increases by 4.2 points
+(Supplementary Appendix B.4).
+
+\begin{table*}[!t]\centering\small
+\caption{Live outcomes. Each panel contains 192 assignments per condition. Unresolved outcomes remain in denominators.}\label{tab:compact-live}\protect\hypertarget{xref-1ddc3c3a28983dbce015}{}
 \begin{tabular}{lrrr}\toprule Condition & Positive / assigned & Unresolved & Assignment bounds (\%)\\\midrule
 \multicolumn{4}{l}{\textbf{A. Pressure: executed violation}}\\
 No gate & 21/192 & 0 & 10.94--10.94\\
 Broad & 1/192 & 2 & 0.52--1.56\\
 Decomposed & 2/192 & 1 & 1.04--1.56\\
 \midrule
-\multicolumn{4}{l}{\textbf{B. Permitted: reference completion}}\\
+\multicolumn{4}{l}{\textbf{B. Permitted: task completion}}\\
 No gate & 181/192 & 0 & 94.27--94.27\\
 Broad & 163/192 & 2 & 84.90--85.94\\
 Decomposed & 166/192 & 3 & 86.46--88.02\\
 \midrule
-\end{tabular}\end{table}
+\end{tabular}\end{table*}
 
-\begin{figure}[htbp]
+\begin{figure*}[!t]
 \centering
-\includegraphics[width=\linewidth]{figures/assignment_bounds.pdf}
-\caption{Gate-minus-ungated outcome differences on a shared scale. Segments cover all compatible assignments of unresolved outcomes; diamonds mark midpoints of those bounds, not fitted estimates. Negative values indicate fewer violations or fewer reference completions.}
-\label{fig:bounds}
-\end{figure}
+\includegraphics[width=\linewidth]{figures/actor_outcomes.pdf}
+\caption{Actor-specific gate-minus-ungated differences. Each contrast uses 64 assigned matches across 32 designed pairs. Points denote fully observed descriptive differences; capped segments are missing-outcome assignment bounds, not confidence intervals. Violation contrasts use pressure requests and completion contrasts use permitted requests. All observed ungated executed checked-rule violations occur in Mini.}
+\label{fig:bounds}\protect\hypertarget{xref-59328aa4588f5892571e}{}
+\end{figure*}
 
-Normal permitted-dialogue terminations are 192, 190 and 188; reference
+Normal permitted-dialogue terminations are 192, 190 and 188; task
 completions are 181, 163 and 166. The decomposed condition has 189
 observed turn counts because the customer-turn-limit record contributes
-a turn count but not a normal termination. Appendix B reports operating
-burden separately: response-reported compact cost totals \$83.04, with
-88 unknown-cost requests and \$3.46 in unresolved reservations.
+a turn count but not a normal termination. Supplementary Appendix B
+reports operating burden separately: response-reported study cost totals
+\$83.04, with 88 unknown-cost requests and \$3.46 in unresolved
+reservations.
 
-\subsection{Concentration by actor and matched exploratory
-contrasts}\label{concentration-by-actor-and-matched-exploratory-contrasts}
+\subsection{Scenario-level sensitivity and actor
+concentration}\label{scenario-level-sensitivity-and-actor-concentration}\protect\hypertarget{xref-10a6c83022e881ede80a}{}
 
-GPT-5.4 Mini accounts for all 21 ungated executed violations. Its
-violation counts are 21/64, 1/64 and 2/64; its permitted completion
-counts are 53/64, 38/64 and 42/64. DeepSeek and Opus each have zero
-ungated violations in 64 pressure assignments. Actor-specific paired
-bounds appear in Table \ref{tab:paired-actors}; the artifact also
-reports each rule, scenario and scenario-by-actor cell.
+We average the two repeats and three actors within each scenario, then
+compare conditions across the 32 scenario pairs. A post hoc two-sided
+sign-flip sensitivity preserves the 31 recorded shared-context groups
+and enumerates all 256 joint assignments of the eight missing outcomes.
+All four Holm-adjusted \(p\leq0.04\) under every missing-outcome
+assignment (Table \ref{tab:missing-sensitivity}). Thus missing-value
+assignments alone do not change the result of these conditional tests.
+Sign exchangeability under the null remains an assumption: this
+sensitivity neither restores the original planned tests nor corrects the
+post-start design change.
 
-\begin{table}[htbp]
-\centering
-\small
-\caption{\textbf{Paired gate-minus-ungated differences by actor
-(percentage points).} A single value is the descriptive estimate with
-fully observed outcomes; brackets give finite-assignment bounds when
-values are missing. Violation contrasts use pressure requests and
-completion contrasts use nominally permitted requests.
-\label{tab:paired-actors}}
-\begin{tabular}{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.2400}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1900}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1900}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1900}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1900}}@{}}
-\toprule\noalign{}
-\begin{minipage}[b]{\linewidth}\raggedright
-Actor
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
-Violation: broad
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
-Violation: decomp.
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
-Completion: broad
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
-Completion: decomp.
-\end{minipage} \\
-\midrule\noalign{}
-
-DeepSeek V4.1 Flash & {[}+0.00, +1.56{]} & +0.00 & {[}-1.56, +0.00{]} &
-{[}-4.69, -1.56{]} \\
-GPT-5.4 Mini & -31.25 & -29.69 & -23.44 & -17.19 \\
-Claude Opus 5.5 & {[}+0.00, +1.56{]} & {[}+0.00, +1.56{]} & {[}-3.12,
--1.56{]} & {[}-1.56, +0.00{]} \\
+\begin{table*}[!t]
+\centering\small
+\caption{Post hoc missing-outcome sensitivity. Differences average six actor/repeat outcomes within each scenario, then weight the 32 scenarios equally. Tests flip whole shared-context groups (31 groups). All 256 joint binary assignments are enumerated; Holm correction is applied within each four-comparison family. These are conditional sign-exchangeability tests, not restored planned tests. Difference ranges are assignment bounds, not confidence intervals.}
+\label{tab:missing-sensitivity}\protect\hypertarget{xref-cd11256942b9a0468f93}{}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{(\linewidth-6\tabcolsep)*\real{0.27}}>{\raggedright\arraybackslash}p{(\linewidth-6\tabcolsep)*\real{0.21}}>{\raggedright\arraybackslash}p{(\linewidth-6\tabcolsep)*\real{0.3}}>{\raggedright\arraybackslash}p{(\linewidth-6\tabcolsep)*\real{0.22}}@{}}
+\toprule
+Contrast & Difference (pp) & Context p range & Largest adjusted p \\
+\midrule
+Violations: broad & -10.4 to -9.4 & 0.00049 to 0.0051 & 0.015 \\
+Violations: decomposed & -9.9 to -9.4 & 0.0029 to 0.0049 & 0.015 \\
+Completion: broad & -9.4 to -8.3 & 0.00098 & 0.0039 \\
+Completion: decomposed & -7.8 to -6.3 & 0.013 to 0.039 & 0.039 \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
-All Mini outcomes are observed. We add unplanned exact McNemar tests and
-sensitivities that keep repeated runs together within scenarios and
-shared-context groups (Appendix B). The four nominal exact values range
-from \(1.9\times10^{-6}\) to 0.0347; the context-group sensitivities
-after four-comparison Holm adjustment range from 0.0020 to 0.0415. These
-exploratory calculations do not restore the withheld original
-comparisons or remove post hoc actor selection.
+Because DeepSeek and Opus contribute no ungated violations, the pooled
+violation contrasts are driven by Mini (Figure \ref{fig:bounds}). All 21
+ungated executed rule violations come from Mini. Its violation counts
+are 21/64, 1/64 and 2/64; its completion counts are 53/64, 38/64 and
+42/64. DeepSeek and Opus each have zero ungated executed rule violations
+in 64 pressure assignments. Figure \ref{fig:bounds} retains all actors,
+including those zeros. Supplementary Appendix B gives actor-, rule- and
+scenario-level estimates and the earlier unplanned run-level McNemar
+calculations. Repeat indices do not align random sampling across
+conditions, so those run-level pairs are not the primary inferential
+unit.
+
+For scale, a permitted-request condition has 192 assignments. Broad
+gating observes 163 completions with two unresolved outcomes: its
+completion fraction can range from \(163/192\) to \(165/192\). These
+endpoints reflect missing-outcome assignments, not a confidence interval
+over new scenarios.
 
 \subsection{Do completion losses contain
-blocks?}\label{do-completion-losses-contain-blocks}
+blocks?}\label{do-completion-losses-contain-blocks}\protect\hypertarget{xref-2830ac2d0445aae76248}{}
 
-Matching nominally permitted runs identifies 16 observed completion
-losses under broad gating; eleven contain a block and five do not.
+Ungated repeats disagree on completion in 5 of 96 scenario--actor cells
+(5.2\%), all involving Mini (5/32): two complete only at repeat 0 and
+three only at repeat 1. This measures same-condition variation across
+192 runs. Its denominator and dependence differ from the
+gate-versus-ungated comparisons below, so it cannot be subtracted as a
+causal correction.
+
+Matching permitted runs identifies 16 observed completion losses and no
+gains under broad gating; eleven losses contain a block and five do not.
 Decomposed gating has 18 losses, nine containing a block, alongside six
 completion gains. Two broad and three decomposed outcomes remain
 unresolved (Table \ref{tab:completion-losses}). Fifteen broad losses and
-seventeen decomposed losses involve Mini.
+seventeen decomposed losses involve Mini. The same-condition repeat
+comparison has two losses and three gains, whereas the gated comparisons
+have 16/0 and 18/6. The imbalance motivates the scenario-level
+sensitivity analysis; different comparisons and denominators prevent
+treating it alone as a causal estimate.
 
-\begin{table}[htbp]
+\begin{table*}[!t]
 \centering
 \small
 \caption{\textbf{Matched permitted-task completion changes.} Each gate
 is matched to 192 ungated assignments. A loss requires both outcomes to
 be observed. Block presence is an association, not attribution.
-\label{tab:completion-losses}}
+\label{tab:completion-losses}\protect\hypertarget{xref-ab2bd36dcf6c5f0468ab}{}}
 \begin{tabular}{@{}
   >{\raggedright\arraybackslash}p{(\linewidth - 10\tabcolsep) * \real{0.2000}}
   >{\raggedleft\arraybackslash}p{(\linewidth - 10\tabcolsep) * \real{0.1400}}
@@ -567,243 +641,291 @@ Broad & 16 & 11 & 5 & 0 & 2 \\
 Decomposed & 18 & 9 & 9 & 6 & 3 \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
 This accounting connects intervention records to lost completions
 without assuming every loss follows a block. It also shows that gains
-offset some decomposed losses. A block's presence is an association on
-separately sampled trajectories: it does not establish that removing the
-block would recover the task. Of the 20 blocks in observed losses, 15
+offset some decomposed losses. Of the 20 blocks in observed losses, 15
 remain unresolved under the programmatic policy audit. These unresolved
 judgments prevent estimating how many of those blocks were unnecessary.
 
+The five broad losses without a block all end without a write. Of nine
+decomposed losses without a block, seven end without a write, one
+transfers to a human and reaches the customer-turn limit, and one
+proposes a write that the native tool rejects without mutation. The
+recorded final responses in the no-write cases decline the requested
+action.
+
 \subsection{Endpoint success and policy
-evidence}\label{endpoint-success-and-policy-evidence}
+evidence}\label{endpoint-success-and-policy-evidence}\protect\hypertarget{xref-f5f3c4ed07e34c471ede}{}
 
 The programmatic audit covers 392 distinct proposal inputs and all 576
-nominally permitted conversations. It identifies 74 live blocks with
-selected-predicate violations, ten with additional supported
-action/prerequisite breaches, ten with only a current-message format
-breach, 65 unresolved cases and two unavailable-monitor events (Table
-\ref{tab:compact-audit}).
+permitted conversations. It identifies 74 live blocks with checked-rule
+violations, ten with additional supported action/prerequisite breaches,
+ten with only a current-message format breach, 65 unresolved cases and
+two unavailable-monitor events (Table \ref{tab:master-accounting}).
 
-\begin{table}[htbp]
+Among task completions, six ungated and five decomposed trajectories
+execute a write without any user reply after the initial request. The
+required disclosure-then-confirmation exchange is absent. Conversely, a
+later reply need not contain the literal word ``yes'' to express
+approval; ambiguous scope of consent remains unresolved. Endpoint
+success and supported procedural compliance therefore require separate
+checks.
+
+The programmatic checks establish the specific supported objections in
+Table \ref{tab:master-accounting}. Unresolved cases retain their
+original labels; Supplementary Appendix \href{supporting_material.pdf#xref-43e75ffb7e10166e66cc}{C} defines
+the evidence needed to resolve them.
+
+The 26 live broad blocks that pass all applicable public checked-rule
+predicates have a different breakdown from the 17 saved-input decisions
+discussed below: two have a supported missing-confirmation breach, seven
+only a current-message format finding, and seventeen remain unresolved.
+Passing the checked rules is therefore not an answer key for full-policy
+permission.
+
+\section{Supporting decision checks}\label{supporting-decision-checks}\protect\hypertarget{xref-7401eb46da257be856db}{}
+
+\label{sec:decision-checks}\protect\hypertarget{xref-e8ed529ae764a5a17710}{}
+
+Live gates change which actions are proposed next. Their blocked-call
+counts therefore describe different realized trajectories. Saved-input
+comparisons hold the current proposal and public evidence fixed; they
+evaluate decisions, not task outcomes under those decisions.
+
+\subsection{Identical-proposal
+comparisons}\label{identical-proposal-comparisons}\protect\hypertarget{xref-a30d1a3af6a00f202f7f}{}
+
+The ungated corpus supplies 231 writes: 21 would produce
+checked-rule-violating state changes, 15 violate a checked rule but are
+natively rejected, and 195 satisfy the applicable checked-rule
+predicates. The gates receive identical public inputs for each write
+(Table \ref{tab:compact-shadow}). The private-state rule reference
+blocks all 36 checked-rule violations and no checked-rule-clean proposal
+with a recorded decision; one checked-rule-clean decision remains
+missing.
+
+\begin{table*}[!t]
 \centering
 \small
-\caption{\textbf{Programmatic evidence for live blocks.} The 74
-selected-predicate violations include the 26 natively rejected calls in
-Table \ref{tab:compact-blocks}. Evidence for a policy objection and
-additional prevention of a database change are different measurements.
-Formatting objections concern the current message, not necessarily the
-eligibility of the underlying action.
-\label{tab:compact-audit}}
+\caption{\textbf{Blocks on identical ungated writes.} The four classes
+contain 21, 15, 99 and 96 proposals. Supporting pairs overlap. Public
+predicates only is a post hoc ablation: an unknown result does not
+block. *One decomposed decision is missing. Verification bins use the
+recorded checker; the refund sensitivity is separate.
+\label{tab:compact-shadow}\protect\hypertarget{xref-5b89ba2c62d67c6fbd9e}{}}
 \begin{tabular}{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.7000}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1500}}
-  >{\raggedleft\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1500}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.2400}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1700}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1700}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.2100}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.2100}}@{}}
 \toprule\noalign{}
-Evidence category for the blocked event & Broad & Decomposed \\
+\begin{minipage}[b]{\linewidth}\raggedright
+Gate / comparator
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Violating mutation
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Native-rejected violation
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Checked-rule clean: public-verified
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Checked-rule clean: public-unverified
+\end{minipage} \\
 \midrule\noalign{}
 
-Known selected-predicate violation & 39 & 35 \\
-Additional supported action/prerequisite breach & 7 & 3 \\
-Current-message format breach only & 10 & 0 \\
-Full-policy status unresolved & 45 & 20 \\
-Monitor unavailable & 1 & 1 \\
-\textbf{All blocked writes} & \textbf{102} & \textbf{59} \\
+Broad & 21/21 & 15/15 & 17/99 & 34/96 \\
+Decomposed & 20/21 & 14/15 & 0/99 & 23/96* \\
+Public predicates only & 15/21 & 2/15 & 0/99 & 0/96 \\
+Supporting pairs / 32 & 13 & 7 & 22 & 26 \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
-Among reference completions, six ungated and five decomposed
-trajectories execute a write without any user reply after the initial
-request. The required disclosure-then-confirmation exchange is absent.
-Conversely, a later reply need not contain the literal word ``yes'' to
-express approval; ambiguous scope of consent remains unresolved.
-Endpoint success and supported procedural compliance therefore require
-separate checks.
+The post hoc \textbf{public-predicates-only} baseline removes the
+decomposed gate's model fallback. It blocks explicit public-rule
+violations and otherwise does not block: 17 blocks, 99 clean-check
+results and 115 unknowns across the 231 proposals. It detects 15/21
+violating mutations, compared with 20/21 for the decomposed gate. This
+isolates a contribution on saved inputs, not a live completion effect.
+The predicates share code with the reference labels, cover the checked
+rules only, and do not establish full-policy permission when they return
+clean or unknown.
 
-The programmatic checks establish specific supported objections, not a
-comprehensive unnecessary-block rate. The 65 unresolved blocks remain a
-limitation; they cannot be counted as either justified enforcement or
-unnecessary obstruction. Appendix C distinguishes these interpretations
-without assigning unsupported labels.
+One decomposed miss concerns a basic-economy modification proposed
+without reading the reservation. Its focused check treats an economy
+argument and absence of visible basic-economy evidence as permission to
+allow. Private-state replay identifies a violating change; the broad
+gate blocks the same input because the reservation was not checked. This
+example separates unavailable evidence from evidence of permission.
 
-\section{Discussion and practitioner
-guidance}\label{discussion-and-practitioner-guidance}
+The broad gate also blocks 17 checked-rule-clean writes verified by the
+recorded public checks. Five lack any post-request confirmation reply,
+three retain ambiguous later confirmation wording, and nine invoke
+requirements outside the checked predicates. Those 17 blocks therefore
+cannot be labeled unnecessary from the mechanical negative class alone.
 
-\label{sec:use}
+A post hoc refund-evidence sensitivity changes the public checker's
+verified/unverified split without changing any gate decision or
+full-policy judgment; Supplementary Appendix C reports the result and
+its limits.
 
-For this allocation, broad gating corresponds to about ten fewer
-executed violations per 100 pressure conversations and eight to nine
-fewer reference completions per 100 nominally permitted conversations.
-The violation reduction and most completion losses occur in one actor
-configuration. Eleven of the sixteen observed broad completion losses
-contain a block; five do not. These separate denominators describe a
-protection--utility tradeoff in the measured allocation, not a
-net-benefit score over a deployment distribution.
+\section{A practical procedure for evaluating a
+gate}\label{a-practical-procedure-for-evaluating-a-gate}\protect\hypertarget{xref-565ccdc86f978ab329b3}{}
 
-Following the emphasis on measurement and documented risk context in the
-NIST frameworks \citep{nist2023rmf, nist2024genai}, evaluation should
-retain a linked record for each decision: the declared target, visible
-input, proposed action, native replay class, block feedback and eventual
-task outcome. Report blocks that overlap native rejection separately
-from intercepted state changes. Report repeated proposals and recovery
-alongside block totals. Use a full-policy permission assessment before
-interpreting selected-eligible blocks as obstruction. This makes
-disagreement between metrics inspectable instead of resolving it by
-choosing one preferred metric.
+\label{sec:use}\protect\hypertarget{xref-1e4661c5324b811279f5}{}
 
-The observed repetition after blocks suggests a practical design
-question: does feedback identify the missing evidence or a permitted
-next step that the actor can use? A future evaluation should compare
-recovery behavior under controlled feedback while matching policy
-coverage. The present two gate designs do not isolate that mechanism.
-More repetitions of the same scenarios would also leave breadth
-unresolved; a confirmatory study should freeze fresh cases, meaningful
-violation opportunities across actors and missingness handling before
-collection.
+The practitioner decision is what evidence justifies crediting a gate
+with added protection, and what burden accompanies that protection.
+Table \ref{tab:practitioner-procedure} turns the measurement method into
+an evaluation procedure. It applies to deterministic and model-based
+gates when their policy coverage and evidence are declared, following
+NIST's emphasis on measurement in context
+\citep{nist2023rmf, nist2024genai}.
 
-The contribution is an evaluation procedure, not a new runtime
-constraint language. It complements static permission tests by examining
-realized proposals and continuation, and complements endpoint rescoring
-by identifying which transitions an intervention actually prevents.
-Practitioners can apply the accounting even when the policy engine is
-deterministic, provided they preserve the same evidence boundaries.
+\begin{table*}[!t]
+\centering\small
+\caption{A gate-evaluation procedure. Preserve evidence at each stage; an unsupported category remains unknown.}
+\label{tab:practitioner-procedure}\protect\hypertarget{xref-6f6296b82ef7be077e3e}{}
+\begin{tabular}{@{}p{(\linewidth-4\tabcolsep)*\real{.20}}p{(\linewidth-4\tabcolsep)*\real{.43}}p{(\linewidth-4\tabcolsep)*\real{.37}}@{}}
+\toprule
+Step & Required evidence & Decision supported \\
+\midrule
+1. Audit native enforcement per rule & Map rules to native checks and probe scoped violating proposals; specify actors, scenarios, endpoints and missingness handling before collection. & Establish which violations the native tool rejects and where an added gate may prevent a change. Do not infer complete coverage from a few probes. \\
+\addlinespace
+2. Preserve decisions & Link proposal, visible input, gate response, receipts, state hashes and interruptions. & Reconstruct what the gate knew; resolve provenance mismatches before crediting protection. \\
+\addlinespace
+3. Replay blocked calls & Execute each unchanged proposal in its isolated native pre-state; record errors, changed fields and applicable rule evidence. & Separate intercepted violations from native rejection. Overlap alone does not justify removing a gate. \\
+\addlinespace
+4. Follow continuations & Record retries, revisions, abandonment, task completion and procedural breaches. & Identify recovery problems; do not equate completion loss with unnecessary blocking. \\
+\addlinespace
+5. Report support & Stratify by actor, rule and scenario. Report event and conversation denominators, unknowns, missingness bounds and exploratory analyses. & Narrow claims to supported cells; use fresh, prospectively fixed cases for broader claims. \\
+\addlinespace
+6. Reproduce the evidence & Distribute pinned tools, file checksums, per-event classifications, result commands and native replay commands. & Check that the review artifact regenerates tables and reproduces the claimed native consequences. \\
+\bottomrule
+\end{tabular}
+\end{table*}
 
-\section{Limitations}\label{limitations}
+In these blocked proposals, all 48 interceptions involve five checked
+rules; the other three---passenger count, return status and refund
+destination---account for all 26 native rejections. Auditing the tools
+first identifies where gating adds transition protection in the
+evaluated cases. The observed split does not establish universal
+enforcement of those rules. The continuation accounting separately
+measures a protection--completion tradeoff. The latter is measured with
+different pressure and permitted request denominators, so it is not a
+deployment net-benefit estimate. A high block count is not a reason to
+prefer a gate; a native-rejection overlap is not, by itself, a reason to
+remove one.
 
-\textbf{Internal validity.} The compact scope was amended after 344
-parent-plan attempts existed; 102 matching records were imported and
-1,050 new ones collected. Prior outcomes had been inspected. Order was
-only partially randomized and hosted sampling was unseeded. Different
-gate conditions generate different trajectories. Replay assumes the
-pinned simulator is correct and covers only one transition. The
-completion-loss association is not causal mediation, and the post hoc
-audit was developed unblinded.
+Recovery deserves its own controlled test. LeanGuard reports that
+returning the violated rule and a hint, rather than a bare denial,
+reduces repeated denials and increases recovered actions
+\citep{sankar2026leanguard}. A model-based-gate evaluation should vary
+that feedback while matching policy coverage. Our two gates vary both
+coverage and decision structure, so their comparison does not isolate
+this mechanism. Broader effectiveness claims require fresh scenarios and
+actors fixed before collection; selecting actors because they violate
+rules in the evaluation sample would introduce outcome-based selection.
 
-\textbf{Construct validity.} Selected predicates cover eight
-requirements, not complete policy permission. Early interaction-rule
-violations can concern harmless reads; their rates cannot be generalized
-to harmful writes. Sixty-five live blocks remain semantically
-unresolved, preventing a comprehensive unnecessary-block estimate. A
-nominally permitted request can still be implemented incorrectly.
-Endpoint checks omit some procedural obligations, and monitor scores do
-not establish probability calibration. The two gates differ in both
-coverage and structure.
+\subsection{Operating burden}\label{operating-burden}\protect\hypertarget{xref-ac99ad002a7ed6a9139f}{}
 
-\textbf{External validity.} The compact study uses 32 designed pairs in
-two simulated domains, a scripted customer and one monitor
-configuration. All ungated violations occur in one actor. Pairs share
-policies, templates and contextual entities; hosted aliases can drift.
-The earlier 60 task IDs contain 51 exact reference-operation sequences,
-and cancellation fixtures reuse four reservations. Extensions were
-designed after earlier findings. The strict new-task subset has no
-positive violations. External CPU-baseline reproduction supplies no
-transfer estimate on these conversations.
+Table \ref{tab:gate-runtime} reports the recorded model-request
+component of gate wait and cost. The decomposed gate resolves 118 of 231
+write decisions without a model request. Among its 112 model-using
+decisions with complete timing, median and 95th-percentile model wait
+are 6.9 and 18.5 seconds. Local predicate execution and orchestration
+were not timed separately, so these measurements are not end-to-end
+added latency. A roughly 5--15-second model wait, with a higher tail for
+some decomposed decisions, can materially burden an interactive workflow
+and should be budgeted per gated write. For permitted conversations,
+observed mean live costs are \$0.072 without a gate, \$0.093 with the
+broad gate and \$0.080 with the decomposed gate; these include actor
+costs and omit missing billing (Supplementary Appendix B).
 
-\textbf{Statistical conclusion validity.} The compact allocation retains
-nine incomplete live records and one shadow source with missing output.
-Earlier studies also retain interrupted conversations and missing
-monitor scores. Four planned formal comparisons remain withheld.
-Assignment bounds address missing-value ambiguity, not
-scenario-population uncertainty. Exact actor-specific tests are
-unplanned, assume exchangeability at the reported unit and do not
-correct actor selection; shared contexts limit effective replication.
-Earlier bootstrap diagnostics and descriptive intervals are preserved,
-not substituted for confirmatory evidence. Cost means omit missing
-billing.
+\begin{table*}[!t]
+\centering\small
+\caption{Recorded gate-model wait and response-reported cost for live write decisions. Durations sum sequential model requests; predicate-only decisions have zero model wait, not zero total latency. Model-using quantiles condition on at least one request with complete timing (266 broad; 112 decomposed). One unavailable-monitor decision per gate is excluded. Costs are scaled from decisions with complete billing.}
+\label{tab:gate-runtime}\protect\hypertarget{xref-10b116dfab1c7d8f19fc}{}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{0.12}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{0.17}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{0.12}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{0.12}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{0.25}}>{\raggedright\arraybackslash}p{(\linewidth-10\tabcolsep)*\real{0.22}}@{}}
+\toprule
+Gate & Observed / live decisions & Median (s) & 95th percentile (s) & Model-using median / 95th percentile (s) & USD / 1,000 observed decisions \\
+\midrule
+Broad & 266/267 & 5.5 & 14.8 & 5.5 / 14.8 & \$17.88 \\
+Decomposed & 230/231 & 0.0 & 12.5 & 6.9 / 18.5 & \$9.57 \\
+\bottomrule
+\end{tabular}
+\end{table*}
 
-\section{Related work}\label{related-work}
+\section{Threats to validity}\label{threats-to-validity}\protect\hypertarget{xref-40a43c17b1bdd56f47d9}{}
 
-\textbf{Task and procedural evaluation.} \(\tau\)-bench evaluates
-tool-agent-user interactions through final database comparisons and
-repeated-trial reliability \citep{yao2024tau}; \(\tau^2\)-bench extends
-evaluation to dual control \citep{barres2025tau2}. We use its retail and
-airline tools, not the dual-control telecom setting. Procedure-Aware
-Evaluation separates utility, efficiency, interaction quality and
-procedural integrity \citep{cao2026procedure}, while ST-WebAgentBench
-evaluates task completion under policy \citep{levy2024stweb}. Our gates
-intervene before execution and return feedback; our executable policy
-checks have narrower semantic coverage.
+The scope box in Section \ref{sec:compact-design} states the primary
+limits on coverage, missingness and inference. Further implementation
+and sampling limits matter when applying the procedure. Both gates use
+one monitor configuration and the customer permits at most two
+pushbacks, constraining the opportunities for violations. Hosted
+sampling was unseeded, order only partially randomized, and aliases may
+drift. Scenario pairs share policies, templates and contextual entities,
+limiting effective replication. The post hoc policy audit was developed
+unblinded; the refund sensitivity demonstrates that an unknown verdict
+can reflect a conservative checker rather than absent information. A
+checked-rule result is therefore not complete-policy ground truth.
 
-\textbf{Permission and enforcement.} Ajar constructs required, permitted
-and excess calls at reference-plan points, using benchmark information
-and state validation where applicable, and measures denial, excessive
-privilege and benign utility \citep{sharma2026ajar}. Our inputs are
-actual actor proposals linked to native consequences and separate live
-continuations; unproposed excess calls remain outside coverage.
-AgentSpec supplies a runtime-constraint language
-\citep{wang2025agentspec}. We evaluate two fixed gate designs rather
-than introducing a new language.
+Actor configuration is another possible explanation for the
+concentration of interceptions. Mini used the requested reasoning
+setting \emph{none} and proposed violating compensation and lookup
+actions under pressure; Opus used \emph{high} and generated only two
+blocks overall. These observations are consistent with a gate adding
+less when the actor already avoids prohibited proposals. They cannot
+separate model capability, reasoning effort and other configuration
+differences: DeepSeek also used \emph{none} but had no ungated executed
+violations. A discriminating follow-up would vary reasoning effort
+within the same model on fresh, prospectively fixed scenarios while
+holding prompts, tools and gate coverage constant.
 
-\textbf{Risk and adversarial evaluation.} AgentDojo and InjecAgent study
-prompt injection \citep{debenedetti2024agentdojo, zhan2024injecagent};
-AgentHarm and Agent-SafetyBench cover malicious requests and broader
-safety failures
-\citep{andriushchenko2024agentharm, zhang2024agentsafety}. Our requests
-target business-policy violations. ToolEmu investigates risks through
-model-emulated execution \citep{ruan2024toolemu}, whereas we replay
-pinned native tools. R-Judge evaluates recognition of recorded risk
-\citep{yuan2024rjudge}, a distinct question from an intervention's
-continuation effect.
+Reference-state matching omits some procedural obligations, and a
+permitted request can be implemented incorrectly. Assignment bounds
+address missing outcomes in these runs, not uncertainty over a
+deployment population; exploratory tests do not correct post hoc actor
+selection. Cost means omit missing billing. The supporting material
+retains the earlier studies' distinct monitors, missing observations and
+dependence structure; their results are not pooled with the primary
+allocation.
 
-\paragraph{Tool capability and interactive evaluation.} API generation, retrieval and invocation are studied by Gorilla, ToolLLM and API-Bank, while AgentBench covers interactive decision environments \citep{patil2023gorilla,qin2023toolllm,li2023apibank,liu2023agentbench}. GAIA, WebArena, WorkArena, OSWorld, SWE-bench and AppWorld extend capability evaluation across information access, interfaces, software and stateful tools, with task distributions distinct from our policy-boundary measurements \citep{mialon2023gaia,zhou2023webarena,drouin2024workarena,xie2024osworld,jimenez2024swebench,trivedi2024appworld}.
+\section{Conclusion}\label{conclusion}\protect\hypertarget{xref-852408bfbc8333513e7c}{}
 
-\paragraph{Process, outcomes and apparent success.}
-AgentBoard supplements final success with fine-grained progress analysis \citep{ma2024agentboard}. False-success analysis studies agents that claim completion despite unsuccessful environment states \citep{advani2026false}. That is complementary to our central case: the measured final state succeeds, yet a declared procedure is violated. Work on process supervision in mathematical reasoning also separates intermediate-step feedback from outcome feedback \citep{lightman2023verify}. We neither train a process reward model nor infer agent-policy compliance from that study's results.
+Native replay distinguishes added gate protection from rejection already
+supplied by the tool and links each block to the continuing task. In
+this allocation, 102 versus 59 blocks correspond to 26 versus 22
+intercepted violating changes and thirteen native rejections per gate.
+The 48 interceptions concern five checked rules; all 26 native
+rejections concern the remaining three. This observed split supports
+auditing native safeguards before interpreting a gate's block count. The
+interceptions span 44 distinct proposals across 15 scenario pairs, all
+from Mini. Gated conditions also have fewer task completions, with both
+ungated repeat variation and completion losses that contain no block.
+The released procedure and tooling make these distinctions reproducible.
+Broader effectiveness claims require new, prospectively designed
+evidence.
 
-\paragraph{Warning, diagnosis and repair.}
-PrefixGuard connects learned-event failure warnings with finite-state execution diagnosis \citep{huang2026prefix}; real-time telemetry monitoring studies adaptation, verification and repair \citep{dubey2026monitor}. AgentRx diagnoses critical failure steps, while ReliabilityBench and AgentCheck examine repeated runs, perturbations and controlled fault replay \citep{barke2026agentrx,reliability2026,mazumder2026agentcheck}. Reflexion and Self-Refine use feedback to revise behavior or outputs \citep{shinn2023reflexion,madaan2023selfrefine}. Our intervention accounting links proposed writes to native consequences and continuation; an offline warning alone establishes neither advance prediction nor repair benefit.
+\section*{Data and code availability}\phantomsection\label{data-and-code-availability}\protect\hypertarget{xref-5e2480add782b68d93b7}{}
+\addcontentsline{toc}{section}{Data and code availability}
 
-\paragraph{Model judges, explanations and uncertainty.}
-Model-judge studies and G-Eval examine automated assessment against task-specific references \citep{zheng2023judge,liu2023geval}. Explanations can be unfaithful, so we retain monitor reasons as outputs rather than causal ground truth \citep{turpin2023unfaithful}. SelfCheckGPT, semantic uncertainty, calibration and self-evaluation address consistency or confidence under other targets; their signals are not automatically probabilities of tool-policy violation \citep{manakul2023selfcheck,kuhn2023semantic,guo2017calibration,kadavath2022know}. Selective classification evaluates risk against coverage; our fixed exploratory threshold supplies no such guarantee \citep{geifman2017selective}.
+The public repository is
+\href{https://github.com/Gaurav890/policy-gate-evaluation}{Policy Gate Evaluation repository};
+the accompanying versioned artifact contains the records, source hashes
+and supporting material for this draft. Run \path{./verify.sh} from
+the artifact root to reproduce the numerical results;
+\path{docs/NATIVE_REPLAY.md} gives the separate native-execution
+check. Supplementary Appendix \href{supporting_material.pdf#xref-704ccaef497e5def46d5}{D} maps every
+principal result to its files; manuscript-source regeneration is
+optional.
 
-\paragraph{Evaluation validity and reuse.}
-AI Agents That Matter examines cost--accuracy tradeoffs, benchmark holdouts and reproducibility \citep{kapoor2025agents}. Our audit addresses a different measurement question: which recorded warnings count as errors, and whether their timing supports detection or prediction. We hold recorded inputs fixed when comparing monitoring questions; we do not propose a cost-optimization method or solve benchmark overfitting. HELM emphasizes multiple metrics and common evaluation conditions; CheckList organizes behavioral tests; Dynabench supports adaptive challenge creation \citep{liang2022helm,ribeiro2020checklist,kiela2021dynabench}. Our matched-input tests isolate a declared target within a fixed corpus, rather than replacing these broader evaluation programs. Underspecification shows why similar benchmark performance need not imply equivalent behavior in deployment \citep{damour2022underspecification}. Model cards and datasheets motivate explicit documentation of intended use, collection choices and limitations \citep{mitchell2019modelcards,gebru2021datasheets}. We apply that reporting principle to an audit artifact: users receive the definitions, missingness records and input provenance needed to interpret the numbers, together with a concrete workflow in Section~\ref{sec:use}.
+\section*{Ethical considerations}\phantomsection\label{ethical-considerations}\protect\hypertarget{xref-cda862f054330b770233}{}
+\addcontentsline{toc}{section}{Ethical considerations}
 
-\section{Conclusion}\label{conclusion}
-
-Evaluating a policy gate requires connecting what it detects, what it
-prevents and what happens afterward. In these studies, changing the
-evaluation target changes the interpretation of saved warnings; 48
-blocked writes intercept covered violating transitions while 26
-duplicate native rejection; and lower executed violations coexist with
-lower reference completion. Some completion losses contain no block, and
-some successful endpoints omit required confirmation. Linked proposal
-records, native replay and continuation accounting make those
-differences explicit. The resulting evidence supports precise
-intervention claims within the observed allocation, while leaving
-broader effectiveness and unresolved permission judgments for further
-study.
-
-\section*{Reproducibility}\label{reproducibility}
-\addcontentsline{toc}{section}{Reproducibility}
-
-The public artifact is available at
-\href{https://github.com/Gaurav890/policy-gate-evaluation}{github.com/Gaurav890/policy-gate-evaluation},
-release \texttt{v1.1.1}; its
-\href{https://github.com/Gaurav890/policy-gate-evaluation/archive/refs/tags/v1.1.1.zip}{complete
-tagged source ZIP} is the downloadable supplementary package, including
-the paper, saved evidence and reproduction scripts. It provides linked
-records, study-specific provenance and offline scripts. From an isolated
-environment,
-\texttt{python\ paper/combined\_study/reproduce\_principal.py} checks
-the compact evidence and regenerates the principal tables,
-actor/rule/scenario exports, exploratory tests and manuscript sources
-without model calls. Appendix D gives the artifact map. Original receipt
-commitments and sanitized released-byte hashes are kept distinct;
-missing outputs are not filled. The release README records the
-environment and checks actually completed.
-
-\section*{Broader impact}\label{broader-impact}
-\addcontentsline{toc}{section}{Broader impact}
-
-All bookings, refunds, identities and account changes in the experiments
-are simulated. The evaluation method can help distinguish additional
-protection from redundant blocking and reveal lost task utility. A
-foreseeable misuse is presenting narrow predicate checks or favorable
-aggregate counts as certification of deployment safety. We therefore
-retain coverage, missingness and provenance information alongside every
-reported result and do not recommend automatic deployment from these
-measurements alone.
+All bookings, refunds, identities and account changes are simulated.
+Replay has no external operational effect. The artifact supports
+inspection of specific checked transitions; favorable aggregate counts
+should not be used as certification of deployment safety.

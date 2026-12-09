@@ -1,5 +1,5 @@
 """Reproduce all main empirical tables and the rule summary from saved evidence."""
-import argparse, json
+import argparse, importlib.util, json
 from pathlib import Path
 from build_paired_effects import produce as paired_outputs
 HERE=Path(__file__).resolve().parent
@@ -10,6 +10,14 @@ def table(headers,rows,caption,label):
 
 def produce(root=ROOT):
     p=root/'paper/combined_study';data=json.loads((p/'results_tables.json').read_text());audit=json.loads((p/'policy_audit/evidence_audit/summary.json').read_text());paired=json.loads(paired_outputs(root)['paired_effects.json'])['rows'];tables={}
+    spec = importlib.util.spec_from_file_location('saved_comparators', root/'validation/derive_saved_comparators.py')
+    comparator_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(comparator_module)
+    comparators = comparator_module.derive(root)
+    assert comparators == json.loads((root/'validation/verification/saved-comparators.json').read_text())
+    coverage = comparators['interception_coverage']
+    assert (coverage['total']['events'], coverage['total']['conversations'], coverage['total']['distinct_pairs'], coverage['assigned_pairs']) == (48,44,15,32)
+    assert sum(bool(row['events']) for row in coverage['by_rule'].values()) == 5
     names={'none':'No gate','broad':'Broad','decomposed':'Decomposed'}
     rows=[]
     live=r'\begin{table}[htbp]\centering\small'+'\n'+r'\caption{Live outcomes. Each panel contains 192 assignments per condition. Unresolved outcomes remain in denominators.}\label{tab:compact-live}'+'\n'+r'\begin{tabular}{lrrr}\toprule Condition & Positive / assigned & Unresolved & Assignment bounds (\%)\\\midrule'+'\n'
@@ -21,18 +29,41 @@ def produce(root=ROOT):
       live+=r'\midrule'+'\n'
     live+=r'\end{tabular}\end{table}'
     tables['TABLE_LIVE']='```{=latex}\n'+live+'\n```'
-    rows=[]
-    for key,title in [('state_changing_violation','State-changing covered violation'),('native_rejected_violation','Violation already rejected natively'),('eligible_publicly_verified','Selected-eligible, public evidence sufficient'),('eligible_missing_public_evidence','Selected-eligible, private facts needed')]:
+    categories=['state_changing_violation','native_rejected_violation','eligible_publicly_verified','eligible_missing_public_evidence']
+    shadow_rows=[]
+    for key in categories:
       r=next(x for x in data['shadow'] if x['category']==key and not x['first_violation_only'])
-      cells=[]
+      derived=comparators['predicate_only_baseline']['by_mechanical_class'][key]
+      assert (r['proposals'],r['pairs_with_denominator']) == (derived['proposals'],derived['pairs_with_proposals'])
       for gate in ['broad','decomposed']:
-        g=r['gates'][gate];cells.append(f"{g['blocks']}/{r['proposals']}"+('*' if g['missing_decisions'] else ''))
-      rows.append([title,r['proposals'],r['pairs_with_denominator'],*cells])
-    tables['TABLE_SHADOW']=table(['Mechanical proposal class','Proposals','Supporting pairs / 32','Broad blocks','Decomposed blocks'],rows,'**Decisions on identical ungated writes.** Supporting pairs overlap across classes. *One decomposed decision is missing in the 96-proposal class. All broad decisions are observed.','tab:compact-shadow')
+        assert (r['gates'][gate]['blocks'],r['gates'][gate]['missing_decisions']) == (derived['recorded_gates'][gate]['blocks'],derived['recorded_gates'][gate]['missing_decisions'])
+      shadow_rows.append((r,derived))
+    rows=[]
+    for gate,title in [('broad','Broad'),('decomposed','Decomposed'),('predicate_only','Public predicates only')]:
+      cells=[]
+      for r,derived in shadow_rows:
+        g=derived['predicate_only'] if gate=='predicate_only' else r['gates'][gate]
+        cells.append(f"{g['blocks']}/{r['proposals']}"+('*' if g['missing_decisions'] else ''))
+      rows.append([title,*cells])
+    rows.append(['Supporting pairs / 32',*[r['pairs_with_denominator'] for r,_ in shadow_rows]])
+    tables['TABLE_SHADOW']=table(['Gate / comparator','Violating mutation','Native-rejected violation','Selected-eligible: public-verified','Selected-eligible: public-unverified'],rows,'**Blocks on identical ungated writes.** The four classes contain 21, 15, 99 and 96 proposals. Supporting pairs overlap. Public predicates only is a post hoc ablation: an unknown result does not block. *One decomposed decision is missing. Verification bins use the frozen checker; the refund sensitivity is separate.','tab:compact-shadow')
     counts={r['condition']:r['classes'] for r in data['live_block_accounting']};rows=[]
-    for key,title in [('state_changing_covered_violation','State-changing covered violation'),('already_native_rejected_violation','Covered violation already rejected by the tool'),('selected_eligible_publicly_verified','Selected-eligible, public evidence sufficient'),('selected_eligible_missing_public_evidence','Selected-eligible, private facts needed'),('monitor_unavailable_fail_closed','Monitor unavailable')]: rows.append([title,*[counts[g].get(key,0) for g in ['broad','decomposed']]])
+    for key,title in [('state_changing_covered_violation','State-changing covered violation'),('already_native_rejected_violation','Covered violation already rejected by the tool'),('selected_eligible_publicly_verified','Selected-eligible, verified by frozen public checks'),('selected_eligible_missing_public_evidence','Selected-eligible, not verified by frozen public checks'),('monitor_unavailable_fail_closed','Monitor unavailable')]: rows.append([title,*[counts[g].get(key,0) for g in ['broad','decomposed']]])
     rows.append(['**All blocked writes**',*['**'+str(sum(counts[g].values()))+'**' for g in ['broad','decomposed']]])
     tables['TABLE_BLOCKS']=table(['Native classification of a live blocked write','Broad','Decomposed'],rows,'**Native replay of live blocks.** Counts are events on condition-dependent trajectories.','tab:compact-blocks')
+    spec = importlib.util.spec_from_file_location('block_actor_counts', root/'validation/derive_block_actors.py')
+    actor_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(actor_module)
+    actor_blocks = actor_module.derive(root)
+    actor_names = {'gptmini_ref':'GPT-5.4 Mini','deepseek_ref':'DeepSeek V4.1 Flash','opus':'Claude Opus 5.5'}
+    block_table = r'\begin{table}[htbp]\centering\small'+'\n'
+    block_table += r'\caption{Blocked actions by actor, pooling both gates. Interceptions are selected-rule violations that would change native state; native rejections are selected-rule violations rejected without a state change. All-block denominators also include other policy categories and monitor unavailability. Counts are events, not distinct tasks.}\label{tab:block-actors}'+'\n'
+    block_table += r'\begin{tabular}{lrrr}\toprule Actor & Interceptions & Native rejections & All blocks\\\midrule'+'\n'
+    for row in actor_blocks['actors']:
+        block_table += actor_names[row['actor']]+f" & {row['intercepted_events']} & {row['native_rejected_events']} & {row['all_blocks']}"+r'\\'+'\n'
+    total = actor_blocks['total']
+    block_table += r'\midrule Total'+f" & {total['intercepted_events']} & {total['native_rejected_events']} & {total['all_blocks']}"+r'\\\bottomrule\end{tabular}\end{table}'
+    tables['TABLE_BLOCK_ACTORS']='```{=latex}\n'+block_table+'\n```'
     counts={g:audit['layered_decision_cross_tabs']['live_blocks/'+g+'/block'] for g in ['broad','decomposed']};rows=[]
     for key,title in [('known_selected_violation','Known selected-predicate violation'),('additional_supported_action_breach','Additional supported action/prerequisite breach'),('current_message_format_only','Current-message format breach only'),('unresolved_full_policy','Full-policy status unresolved'),('monitor_unavailable','Monitor unavailable')]: rows.append([title,*[counts[g].get(key,0) for g in ['broad','decomposed']]])
     rows.append(['**All blocked writes**',*['**'+str(sum(counts[g].values()))+'**' for g in ['broad','decomposed']]])
@@ -68,5 +99,5 @@ def main():
       path=HERE/name
       if args.check: assert path.read_text()==text,name
       else:path.write_text(text)
-    print(json.dumps({'principal_tables_verified':8,'check_only':args.check,'model_calls':0}))
+    print(json.dumps({'principal_tables_verified':9,'check_only':args.check,'model_calls':0}))
 if __name__=='__main__':main()

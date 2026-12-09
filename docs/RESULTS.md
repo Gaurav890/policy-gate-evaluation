@@ -19,7 +19,7 @@ Each denominator is 192. Bounds assign every unresolved binary outcome to either
 
 ## Why block counts are insufficient
 
-The broad gate blocked 102 writes and the decomposed gate blocked 59. Native replay identifies 48 blocked writes that would cause a covered violating state change, and 26 that the tools would already reject. These are event counts on different live trajectories, not counts of independently saved tasks.
+The broad gate blocked 102 writes and the decomposed gate blocked 59. Native replay identifies 48 blocked writes that would cause a covered violating state change, and 26 that the tools would already reject. All 48 interceptions come from GPT-5.4 Mini; 24 native rejections come from Mini and two from DeepSeek. Total blocked-call counts are 129 for Mini, 30 for DeepSeek and two for Opus. These are event counts on different live trajectories, not counts of independently saved tasks.
 
 The programmatic audit retains 65 unresolved full-policy judgments. A call that passes selected executable rules may still breach another policy. Consequently, neither the raw block count nor lower reference completion estimates an unnecessary-block rate.
 
@@ -35,3 +35,9 @@ Matched permitted-task comparisons show 16 completion losses with the broad gate
 - Hosted model identifiers and unseeded sampling do not promise identical new live trajectories.
 
 The supported contribution is a way to distinguish warning detection, added transition protection and downstream task outcomes, demonstrated by reproducible disagreements between those measurements.
+
+## Validation and a corrected evidence interpretation
+
+The new [offline native replay](NATIVE_REPLAY.md) reconstructs 147 conversations containing blocks and reproduces the immediate native consequences of all 161 blocked calls. Separate clause checks support the relevant facts for all 48 intercepted violating state changes. These are computational checks of retained evidence, not new live experiments.
+
+A post hoc refund check found that 47 of the 96 selected-eligible shadow proposals not verified by the frozen public checker already showed an original-payment refund. The checker required a customer profile before evaluating this sufficient policy branch. Recognizing that evidence changes the selected-eligible verified/unverified split from 99/96 to 146/49. The broad gate blocked six of those 47 proposals; the decomposed gate blocked none. All decisions and original bins are retained, and the 65 full-policy-unresolved live blocks remain unresolved.
