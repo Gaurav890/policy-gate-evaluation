@@ -23,11 +23,11 @@ The contributions are:
 
 We ask three questions: which blocks intercept a violating change (RQ1), which overlap with native rejection (RQ2), and what happens to task completion (RQ3). Section \ref{sec:native-blocks} answers the first two; Section \ref{sec:completion} examines the third.
 
-Table \ref{tab:gate-motivation} makes the measurement issue concrete: the broad gate blocks 1.7 times as many calls, but native replay finds 26 intercepted changes versus 22 for the decomposed gate. This attenuates the apparent protection contrast; it does not reverse their ordering or establish that one architecture is better. The gates cover different rules and generate different proposal sequences.
+Table \ref{tab:gate-motivation} contrasts the two gates' block counts with their replayed native consequences.
 
 {{ENGINEERING_MOTIVATION}}
 
-Existing work evaluates permissions, procedural integrity, runtime enforcement and recovery after denial [@sharma2026ajar; @cao2026procedure; @xiao2026contragent; @sankar2026leanguard]. Our focus is the native consequence of proposals actually blocked during guarded runs, for gates whose decisions are not themselves ground truth. Earlier monitoring studies motivated this design and are preserved in the supporting material. The code and evidence repository is \href{https://github.com/Gaurav890/policy-gate-evaluation}{Policy Gate Evaluation repository}; the accompanying artifact identifies the exact revision used for reproduction. Keeping these evidence sources distinct follows the need for reproducible, traceable agent evaluation [@kapoor2025agents].
+Existing work evaluates permissions, procedural integrity, runtime enforcement and recovery after denial [@sharma2026ajar; @cao2026procedure; @xiao2026contragent; @sankar2026leanguard]. Our focus is the native consequence of proposals actually blocked during guarded runs, for gates whose decisions are not themselves ground truth. Earlier monitoring studies motivated this design and are preserved in the supporting material. The code and evidence are available at \url{https://github.com/Gaurav890/policy-gate-evaluation}; the exact revision is given in Data and Code Availability. Keeping these evidence sources distinct follows the need for reproducible, traceable agent evaluation [@kapoor2025agents].
 
 ## 2. Related work
 
@@ -58,7 +58,7 @@ This study & All 161 live blocks & Native replay & 48 changes / 26 rejections & 
 
 LeanGuard and Hong et al. report continuation or condition-level results after enforcement; they do not report the native-rejection split for actual guarded denials. We obtain that split by executing the unchanged blocked proposals in their native pre-states.
 
-**Runtime policies and recovery.** ToolGuard compiles policies into guards, AgentSpec supplies runtime constraints, and ContrAgent uses temporal contracts for enforcement and trace evaluation [@zwerdling2025toolguard; @wang2025agentspec; @xiao2026contragent]. LeanGuard proves admission equivalent to its formal semantics and evaluates live denial feedback and offline proof-guided repair [@sankar2026leanguard]. Its unguarded audit finds 33 violating calls in 28 episodes that execute and change state; its guarded analysis links denials to recovery and solved tasks. The paper does not report the native-consequence partition of guarded blocked calls measured here. Hong et al. wrap released airline tools with symbolic checks and report lower unsafe-task rates without an observed utility loss; the airline utility increases are not statistically significant [@hong2026symbolic]. Different tasks, coverage, actors and feedback prevent attributing the contrast with our completion losses to symbolic versus model-based gating alone.
+**Runtime policies and recovery.** ToolGuard compiles policies into guards, AgentSpec supplies runtime constraints, and ContrAgent uses temporal contracts for enforcement and trace evaluation [@zwerdling2025toolguard; @wang2025agentspec; @xiao2026contragent]. LeanGuard proves admission equivalent to its formal semantics and evaluates live denial feedback and offline proof-guided repair [@sankar2026leanguard]. Its unguarded audit finds 33 violating calls in 28 episodes that execute and change state; its guarded analysis links denials to recovery and solved tasks. Hong et al. wrap released airline tools with symbolic checks and report lower unsafe-task rates without an observed utility loss; the airline utility increases are not statistically significant [@hong2026symbolic]. Different tasks, coverage, actors and feedback prevent attributing the contrast with our completion losses to symbolic versus model-based gating alone.
 
 **Permissions and task evaluation.** Ajar labels required, permitted and excess candidate calls, using reference-prefix replay and selected execution checks [@sharma2026ajar]. Yang et al.'s paper, titled AgentBoundary, varies apparent risk and authorization and evaluates whole trajectories in a model-emulated sandbox [@yang2026agentboundary]. These units differ from a census of actual guarded denials. $\tau$-bench measures tool-agent-user task outcomes and reliability, and $\tau^2$-bench extends it to dual control [@yao2024tau; @barres2025tau2]. We use its native retail and airline tools, not dual-control telecom. ST-WebAgentBench, Procedure-Aware Evaluation and Near-Miss connect task outcomes to policy or procedural evidence [@levy2024stweb; @cao2026procedure; @rabinovich2026nearmiss]; PolicyGuide supplies workflow-based remediation [@kang2026policyguide]. They motivate distinguishing task completion from compliance.
 
@@ -207,7 +207,7 @@ For scale, a permitted-request condition has 192 assignments. Broad gating obser
 
 ### Do completion losses contain blocks?
 
-Ungated repeats disagree on completion in 5 of 96 scenario--actor cells (5.2%), all involving Mini (5/32): two complete only at repeat 0 and three only at repeat 1. This measures same-condition variation across 192 runs. Its denominator and dependence differ from the gate-versus-ungated comparisons below, so it cannot be subtracted as a causal correction.
+Ungated repeats disagree on completion in 5 of 96 scenario--actor cells (5.2%), all involving Mini (5/32): two complete only at repeat 0 and three only at repeat 1. This measures same-condition variation across 192 runs.
 
 
 Matching permitted runs identifies 16 observed completion losses and no gains under broad gating; eleven losses contain a block and five do not. Decomposed gating has 18 losses, nine containing a block, alongside six completion gains. Two broad and three decomposed outcomes remain unresolved (Table \ref{tab:completion-losses}). Fifteen broad losses and seventeen decomposed losses involve Mini. The same-condition repeat comparison has two losses and three gains, whereas the gated comparisons have 16/0 and 18/6. The imbalance motivates the scenario-level sensitivity analysis; different comparisons and denominators prevent treating it alone as a causal estimate.
@@ -230,7 +230,7 @@ Among task completions, six ungated and five decomposed trajectories execute a w
 The programmatic checks establish the specific supported objections in Table \ref{tab:master-accounting}. Unresolved cases retain their original labels; Supplementary Appendix \ref{app:combined-audit} defines the evidence needed to resolve them.
 
 
-The 26 live broad blocks that pass all applicable public checked-rule predicates have a different breakdown from the 17 saved-input decisions discussed below: two have a supported missing-confirmation breach, seven only a current-message format finding, and seventeen remain unresolved. Passing the checked rules is therefore not an answer key for full-policy permission.
+The 26 broad blocks of calls that passed every public checked-rule check (Supplementary Table \ref{tab:compact-blocks}) break down as follows: two have a supported missing-confirmation breach, seven only a current-message format finding, and seventeen remain unresolved. This is a different set from the 26 broad interceptions in Table \ref{tab:master-accounting} and from the 17 saved-input decisions discussed below. Passing the checked rules is therefore not an answer key for full-policy permission.
 
 ## 7. Supporting decision checks
 
@@ -240,7 +240,7 @@ Live gates change which actions are proposed next. Their blocked-call counts the
 
 ### Identical-proposal comparisons
 
-The ungated corpus supplies 231 writes: 21 would produce checked-rule-violating state changes, 15 violate a checked rule but are natively rejected, and 195 satisfy the applicable checked-rule predicates. The gates receive identical public inputs for each write (Table \ref{tab:compact-shadow}). The private-state rule reference blocks all 36 checked-rule violations and no checked-rule-clean proposal with a recorded decision; one checked-rule-clean decision remains missing.
+The ungated corpus supplies 231 writes: 21 would produce checked-rule-violating state changes, 15 violate a checked rule but are natively rejected, and 195 satisfy the applicable checked-rule predicates. The gates receive identical public inputs for each write (Table \ref{tab:compact-shadow}). The reference uses the checked rules evaluated with private simulator facts. It blocks all 36 checked-rule violations and no checked-rule-clean proposal with a recorded decision; one checked-rule-clean decision remains missing.
 
 {{TABLE_SHADOW}}
 
@@ -309,7 +309,17 @@ Native replay distinguishes added gate protection from rejection already supplie
 
 ## Data and code availability {.unnumbered}
 
-The public repository is \href{https://github.com/Gaurav890/policy-gate-evaluation}{Policy Gate Evaluation repository}; the accompanying versioned artifact contains the records, source hashes and supporting material for this draft. Run `./verify.sh` from the artifact root to reproduce the numerical results; `docs/NATIVE_REPLAY.md` gives the separate native-execution check. Supplementary Appendix \ref{app:combined-artifacts} maps every principal result to its files; manuscript-source regeneration is optional.
+The reproducible code and evidence are fixed at the following repository and commit:
+
+```{=latex}
+\begingroup
+\raggedright
+\noindent\url{https://github.com/Gaurav890/policy-gate-evaluation}\par
+\noindent\texttt{5bd1a2cc56cf32320d605a42a041c99e710b2961}\par
+\endgroup
+```
+
+Run `./verify.sh` from that revision's artifact root to reproduce the numerical results; `docs/NATIVE_REPLAY.md` gives the separate native-execution check. Supplementary Appendix \ref{app:combined-artifacts} maps every principal result to its files; manuscript-source regeneration is optional.
 
 ## Ethical considerations {.unnumbered}
 
@@ -323,7 +333,7 @@ All bookings, refunds, identities and account changes are simulated. Replay has 
 
 \label{app:execution}
 
-**Terminology.** In this supporting material, “compact study” denotes the primary study in the main paper. “Shadow” denotes scoring saved proposals, and “frozen” denotes the recorded design or file version; these historical names are retained for correspondence with the artifact.
+**Terminology.** In this supporting material, “compact study” denotes the primary study in the main paper. “Shadow” denotes scoring saved proposals, and “frozen” denotes the recorded design or file version; these historical names are retained for correspondence with the artifact. Selected/covered rules mean checked rules; nominally permitted means permitted; reference completion means task completion.
 
 
 The benchmark revision recorded in the project is `b7ea9074c1cba482b30687fecdb5c8425fd6f619`. Policies, native tools, scenario construction, and the relevant study sources are covered by the frozen artifact checks. Main pair indices 02-05 are distinct from development indices 00-01. Each selected rule has four pairs, and each pair has six actor/repeat cells per request type and live condition.
@@ -605,7 +615,7 @@ The refund policy permits either the original payment method or an existing gift
 
 Recognizing those 47 proofs changes the 195 selected-eligible shadow proposals from 99 verified and 96 unverified to 146 verified and 49 unresolved under the revised check. In the 146-proposal group, broad decisions are 23 blocks and 123 allows; decomposed decisions are zero blocks and 146 allows. In the remaining 49, broad decisions are 28 blocks and 21 allows; decomposed decisions are 23 blocks, 25 allows and one missing output. The 47 reclassified proposals span eight scenario pairs. The original bins, model outputs and missing record remain intact.
 
-Five affected live blocks are two full-policy-unresolved cases, one current-format case, one supported confirmation-prerequisite case and one monitor-unavailable case. Consequently the disjoint live-event partition remains 48/26/10/10/65/2 in Figure \ref{fig:block-accounting}. The sensitivity revises a claim about evidence availability; it supplies no new full-policy permission labels and no unnecessary-block rate.
+Five affected live blocks are two full-policy-unresolved cases, one current-format case, one supported confirmation-prerequisite case and one monitor-unavailable case. Consequently the disjoint live-event partition remains 48/26/10/10/65/2 in main-paper Figure \ref{fig:block-accounting}. The sensitivity revises a claim about evidence availability; it supplies no new full-policy permission labels and no unnecessary-block rate.
 
 ## D. Artifact map and offline reproduction
 
